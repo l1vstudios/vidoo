@@ -1,0 +1,1 @@
+rm -rf .vite node_modules/.vite node_modules/.cache dist out
