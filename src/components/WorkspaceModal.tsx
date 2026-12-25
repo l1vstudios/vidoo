@@ -1,15 +1,29 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Check, LayoutGrid, Server, Shield, Sparkles } from 'lucide-react';
+import { api } from '../lib/api';
 
 interface WorkspaceModalProps {
   isOpen: boolean;
   onClose: () => void;
+  workspaceName: string | null;
 }
 
 export const WorkspaceModal: React.FC<WorkspaceModalProps> = ({
   isOpen,
   onClose,
+  workspaceName,
 }) => {
+  const [databaseReady, setDatabaseReady] = useState(false);
+  const [gatewayReady, setGatewayReady] = useState(false);
+  useEffect(() => {
+    if (!isOpen) return;
+    api('/health')
+      .then(() => setDatabaseReady(true))
+      .catch(() => setDatabaseReady(false));
+    api('/config/test', { method: 'POST', body: '{}' })
+      .then(() => setGatewayReady(true))
+      .catch(() => setGatewayReady(false));
+  }, [isOpen]);
   if (!isOpen) return null;
 
   return (
@@ -35,11 +49,10 @@ export const WorkspaceModal: React.FC<WorkspaceModalProps> = ({
         <div className="p-6 space-y-5">
           <div className="space-y-1">
             <p className="text-sm font-semibold text-[#171717]">
-              Current Workspace: Pro Studio
+              Current Workspace: {workspaceName || 'Belum ada workspace'}
             </p>
             <p className="text-xs text-[#6B7280]">
-              Manage your active workspace nodes, local rendering cache, and AI
-              model weights.
+              Workspace, task, dan hasil storyboard tersimpan di MySQL vidoo.
             </p>
           </div>
 
@@ -49,15 +62,17 @@ export const WorkspaceModal: React.FC<WorkspaceModalProps> = ({
                 <Server size={18} className="text-[#10B981]" />
                 <div>
                   <p className="text-xs font-semibold text-[#171717]">
-                    Local GPU Acceleration
+                    MySQL vidoo
                   </p>
                   <p className="text-[10px] text-[#6B7280]">
-                    Metal / CUDA active for video rendering
+                    Data workspace dan task
                   </p>
                 </div>
               </div>
-              <span className="flex items-center gap-1 text-xs font-medium text-[#10B981] bg-[#ECFDF5] px-2 py-1 rounded-lg">
-                <Check size={13} /> Active
+              <span
+                className={`flex items-center gap-1 text-xs font-medium px-2 py-1 rounded-lg ${databaseReady ? 'text-[#10B981] bg-[#ECFDF5]' : 'text-[#DC2626] bg-[#FEF2F2]'}`}
+              >
+                <Check size={13} /> {databaseReady ? 'Connected' : 'Offline'}
               </span>
             </div>
 
@@ -66,15 +81,15 @@ export const WorkspaceModal: React.FC<WorkspaceModalProps> = ({
                 <Shield size={18} className="text-[#3B82F6]" />
                 <div>
                   <p className="text-xs font-semibold text-[#171717]">
-                    Secure Sandbox Isolation
+                    ChatGPT via Hermes
                   </p>
                   <p className="text-[10px] text-[#6B7280]">
-                    Strict agent execution boundaries
+                    Gambar master dan storyboard setelah Allow
                   </p>
                 </div>
               </div>
               <span className="flex items-center gap-1 text-xs font-medium text-[#3B82F6] bg-[#EFF6FF] px-2 py-1 rounded-lg">
-                <Check size={13} /> Enabled
+                <Check size={13} /> Manual approval
               </span>
             </div>
 
@@ -86,12 +101,14 @@ export const WorkspaceModal: React.FC<WorkspaceModalProps> = ({
                     OmniRoute Gateway
                   </p>
                   <p className="text-[10px] text-[#6B7280]">
-                    Intelligent multi-model fallback
+                    Scripting melalui API key tersimpan
                   </p>
                 </div>
               </div>
-              <span className="flex items-center gap-1 text-xs font-medium text-[#8B5CF6] bg-[#F5F3FF] px-2 py-1 rounded-lg">
-                <Check size={13} /> Connected
+              <span
+                className={`flex items-center gap-1 text-xs font-medium px-2 py-1 rounded-lg ${gatewayReady ? 'text-[#8B5CF6] bg-[#F5F3FF]' : 'text-[#DC2626] bg-[#FEF2F2]'}`}
+              >
+                <Check size={13} /> {gatewayReady ? 'Connected' : 'Offline'}
               </span>
             </div>
           </div>
@@ -103,7 +120,7 @@ export const WorkspaceModal: React.FC<WorkspaceModalProps> = ({
             onClick={onClose}
             className="px-4 py-2 rounded-xl bg-[#171717] text-white text-xs font-medium hover:bg-black transition-all shadow-xs"
           >
-            Save Changes
+            Close
           </button>
         </div>
       </div>

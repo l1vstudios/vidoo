@@ -3,6 +3,7 @@ import {
   Box,
   ChevronDown,
   Paperclip,
+  ArrowDown,
   ArrowUp,
   Sparkles,
   Bot,
@@ -10,11 +11,33 @@ import {
 import { ModelItem } from '../types';
 import { exampleCardsData } from '../data/mockData';
 import { ExampleCards } from './ExampleCards';
+import { RunResult } from './RunResult';
+import { api, RunRow } from '../lib/api';
 
 interface MainAreaProps {
   onOpenWorkspaceModal: () => void;
-  onSubmitPrompt: (prompt: string, model: string) => void;
+  onSubmitPrompt: (
+    prompt: string,
+    model: string,
+    runId: string,
+    taskId: string,
+  ) => void;
+  activeRunId: string | null;
+  draftTaskId: string | null;
+  workspaceId: string | null;
 }
+
+const directorStyles = [
+  ['commercial-hooks', 'Commercial Hooks'],
+  ['emotional-realism', 'Emotional Realism'],
+  ['cinematography', 'Cinematography'],
+  ['staging-tension', 'Staging & Tension'],
+  ['mood-longing', 'Mood & Longing'],
+  ['comedy-beats', 'Comedy Beats'],
+  ['black-comedy', 'Black Comedy'],
+  ['fantasy-action', 'Fantasy Action'],
+  ['visual-ritual', 'Visual Ritual'],
+];
 
 export const VidooLogo: React.FC<{ className?: string }> = ({
   className = 'h-20 sm:h-24 md:h-28 w-auto mx-auto',
@@ -51,18 +74,28 @@ export const VidooLogo: React.FC<{ className?: string }> = ({
 export const MainArea: React.FC<MainAreaProps> = ({
   onOpenWorkspaceModal,
   onSubmitPrompt,
+  activeRunId,
+  draftTaskId,
+  workspaceId,
 }) => {
   const [promptText, setPromptText] = useState('');
   const [selectedModel, setSelectedModel] = useState('Storyboard');
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [isSkillDropdownOpen, setIsSkillDropdownOpen] = useState(false);
-  const [selectedSkill, setSelectedSkill] = useState<string | null>(null);
+  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const [episodeCount, setEpisodeCount] = useState(1);
+  const [run, setRun] = useState<RunRow | null>(null);
+  const [error, setError] = useState('');
+  const [sending, setSending] = useState(false);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+  const [jumpBottom, setJumpBottom] = useState(160);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const resultScrollRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
 
   const models: ModelItem[] = [
     { id: 'storyboard', name: 'Storyboard', provider: 'Vidoo AI' },
-    { id: 'storytelling', name: 'StoryTelling', provider: 'Vidoo AI' },
   ];
 
   // Auto-resize textarea
@@ -73,10 +106,76 @@ export const MainArea: React.FC<MainAreaProps> = ({
     }
   }, [promptText]);
 
-  const handleSend = () => {
-    if (!promptText.trim()) return;
-    onSubmitPrompt(promptText, selectedModel);
-    setPromptText('');
+  const refresh = () => {
+    if (!activeRunId) {
+      setRun(null);
+      return;
+    }
+    api<RunRow>(`/runs/${activeRunId}`)
+      .then(setRun)
+      .catch((e) => setError(e.message));
+  };
+
+  useEffect(() => {
+    setRun(null);
+    setError('');
+    refresh();
+    if (!activeRunId) return;
+    const timer = window.setInterval(refresh, 2500);
+    return () => window.clearInterval(timer);
+  }, [activeRunId]);
+
+  const updateJumpButton = () => {
+    const area = resultScrollRef.current;
+    setShowJumpToBottom(
+      Boolean(
+        area && area.scrollHeight - area.scrollTop - area.clientHeight > 96,
+      ),
+    );
+  };
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(updateJumpButton);
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeRunId, run]);
+
+  useEffect(() => {
+    if (!activeRunId || !composerRef.current) return;
+    const observer = new ResizeObserver(() => {
+      setJumpBottom((composerRef.current?.offsetHeight || 120) + 40);
+    });
+    observer.observe(composerRef.current);
+    return () => observer.disconnect();
+  }, [activeRunId]);
+
+  const jumpToBottom = () => {
+    const area = resultScrollRef.current;
+    if (area) area.scrollTo({ top: area.scrollHeight, behavior: 'smooth' });
+  };
+
+  const handleSend = async () => {
+    if (!promptText.trim() || sending) return;
+    setSending(true);
+    setError('');
+    try {
+      const brief = promptText.trim();
+      const result = await api<{ id: string; taskId: string }>('/runs', {
+        method: 'POST',
+        body: JSON.stringify({
+          brief,
+          episodeCount,
+          styles: selectedSkills,
+          taskId: draftTaskId,
+          workspaceId,
+        }),
+      });
+      onSubmitPrompt(brief, selectedModel, result.id, result.taskId);
+      setPromptText('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Gagal mengirim prompt.');
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -94,33 +193,55 @@ export const MainArea: React.FC<MainAreaProps> = ({
       </div>
 
       {/* Center Content Area */}
-      <main className="flex-1 overflow-y-auto px-6 pt-8 md:pt-12 pb-12 max-w-4xl mx-auto w-full space-y-6 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden flex flex-col justify-start">
+      <main
+        className={`flex-1 min-h-0 mx-auto w-full flex flex-col justify-start [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden ${activeRunId ? 'max-w-none overflow-hidden pt-0 pb-0' : 'max-w-4xl px-6 overflow-y-auto pt-8 md:pt-12 pb-12 space-y-6'}`}
+      >
         {/* Pill & Headline */}
-        <div className="flex flex-col items-center text-center space-y-3">
-          <div
-            className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#F3F4F6] border border-[#E5E7EB] text-xs font-medium text-[#374151]"
-            title="Subscription Plan"
-          >
-            <span>Get Vidoo ULTRA</span>
-            <span className="text-[#D1D5DB]">•</span>
-            <button
-              className="text-[#F97316] font-semibold hover:underline flex items-center gap-1"
-              title="Contact Sales"
+        {!activeRunId && (
+          <div className="flex flex-col items-center text-center space-y-3">
+            <div
+              className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#F3F4F6] border border-[#E5E7EB] text-xs font-medium text-[#374151]"
+              title="Subscription Plan"
             >
-              Contact Sales
-            </button>
-          </div>
+              <span>Get Vidoo ULTRA</span>
+              <span className="text-[#D1D5DB]">•</span>
+              <button
+                className="text-[#F97316] font-semibold hover:underline flex items-center gap-1"
+                title="Contact Sales"
+              >
+                Contact Sales
+              </button>
+            </div>
 
-          <div className="space-y-1 flex flex-col items-center">
-            <VidooLogo className="my-1" />
-            <p className="text-base sm:text-lg text-[#6B7280] font-normal">
-              What can I do for you today?
-            </p>
+            <div className="space-y-1 flex flex-col items-center">
+              <VidooLogo className="my-1" />
+              <p className="text-base sm:text-lg text-[#6B7280] font-normal">
+                What can I do for you today?
+              </p>
+            </div>
           </div>
-        </div>
+        )}
+
+        {activeRunId ? (
+          <div
+            ref={resultScrollRef}
+            onScroll={updateJumpButton}
+            className="flex-1 min-h-0 overflow-y-auto pt-8 pb-8 [scrollbar-width:thin]"
+          >
+            <div className="max-w-6xl mx-auto px-6">
+              {run && <RunResult run={run} onRefresh={refresh} />}
+              {error && <p className="text-xs text-red-600">{error}</p>}
+            </div>
+          </div>
+        ) : error ? (
+          <p className="text-xs text-red-600">{error}</p>
+        ) : null}
 
         {/* PromptComposer */}
-        <div className="w-full bg-white border border-[#E5E7EB] rounded-2xl shadow-sm p-3.5 focus-within:border-[#9CA3AF] focus-within:ring-2 focus-within:ring-[#F3F4F6] transition-all">
+        <div
+          ref={composerRef}
+          className={`w-full bg-white border border-[#E5E7EB] rounded-2xl shadow-sm p-3.5 focus-within:border-[#9CA3AF] focus-within:ring-2 focus-within:ring-[#F3F4F6] transition-all ${activeRunId ? 'shrink-0 mb-5 z-10 max-w-6xl mx-auto' : ''}`}
+        >
           <textarea
             ref={textareaRef}
             value={promptText}
@@ -152,6 +273,21 @@ export const MainArea: React.FC<MainAreaProps> = ({
                   <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-[#171717]" />
                 </div>
               </div>
+              <label className="text-[11px] text-[#6B7280] flex items-center gap-1">
+                Episode
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={episodeCount}
+                  onChange={(e) =>
+                    setEpisodeCount(
+                      Math.min(100, Math.max(1, Number(e.target.value) || 1)),
+                    )
+                  }
+                  className="w-10 rounded-md border border-[#E5E7EB] px-1 py-0.5 text-center text-[#171717]"
+                />
+              </label>
             </div>
 
             {/* Right Controls: Both Dropdowns & Send Button */}
@@ -164,43 +300,49 @@ export const MainArea: React.FC<MainAreaProps> = ({
                   title="Select AI Skill"
                 >
                   <Sparkles size={14} className="text-[#6B7280]" />
-                  <span>{selectedSkill ? selectedSkill : 'Storyboard'}</span>
+                  <span>
+                    {selectedSkills.length
+                      ? `${selectedSkills.length} SuperDirector`
+                      : 'Auto SuperDirector'}
+                  </span>
                   <ChevronDown size={13} className="text-[#9CA3AF]" />
                 </button>
 
                 {isSkillDropdownOpen && (
-                  <div className="absolute right-0 mt-1.5 w-48 bg-white border border-[#E5E7EB] rounded-xl shadow-lg py-1.5 z-20">
-                    {[
-                      'Storyboard',
-                      'Video FX Engine',
-                      'PDF Parser',
-                      'Code Generator',
-                      'StoryTelling',
-                    ].map((skill) => (
+                  <div
+                    className={`absolute right-0 ${activeRunId ? 'bottom-full mb-1.5' : 'mt-1.5'} w-48 bg-white border border-[#E5E7EB] rounded-xl shadow-lg py-1.5 z-20`}
+                  >
+                    <button
+                      onClick={() => {
+                        setSelectedSkills([]);
+                        setIsSkillDropdownOpen(false);
+                      }}
+                      className={`w-full text-left px-3 py-1.5 text-xs hover:bg-[#F3F4F6] ${selectedSkills.length === 0 ? 'font-semibold' : ''}`}
+                    >
+                      Auto · sesuai brief
+                    </button>
+                    {directorStyles.map(([id, label]) => (
                       <button
-                        key={skill}
+                        key={id}
                         onClick={() => {
-                          setSelectedSkill(skill);
-                          setIsSkillDropdownOpen(false);
+                          setSelectedSkills((current) =>
+                            current.includes(id)
+                              ? current.filter((item) => item !== id)
+                              : current.length < 5
+                                ? [...current, id]
+                                : current,
+                          );
                         }}
-                        className="w-full text-left px-3 py-1.5 text-xs text-[#374151] hover:bg-[#F3F4F6] transition-colors"
-                        title={`Activate ${skill}`}
+                        className={`w-full text-left px-3 py-1.5 text-xs text-[#374151] hover:bg-[#F3F4F6] transition-colors ${selectedSkills.includes(id) ? 'font-semibold bg-[#F3F4F6]' : ''}`}
+                        title={`Activate ${label}`}
                       >
-                        {skill}
+                        {selectedSkills.includes(id) ? '✓ ' : ''}
+                        {label}
                       </button>
                     ))}
-                    {selectedSkill && (
-                      <button
-                        onClick={() => {
-                          setSelectedSkill(null);
-                          setIsSkillDropdownOpen(false);
-                        }}
-                        className="w-full text-left px-3 py-1.5 text-xs text-[#DC2626] hover:bg-[#FEF2F2] transition-colors border-t border-[#F3F4F6] mt-1"
-                        title="Clear active skill"
-                      >
-                        Clear Skill
-                      </button>
-                    )}
+                    <p className="px-3 pt-1 text-[10px] text-[#9CA3AF]">
+                      Pilih maksimal 5
+                    </p>
                   </div>
                 )}
               </div>
@@ -218,7 +360,9 @@ export const MainArea: React.FC<MainAreaProps> = ({
                 </button>
 
                 {isModelDropdownOpen && (
-                  <div className="absolute right-0 mt-1.5 w-52 bg-white border border-[#E5E7EB] rounded-xl shadow-lg py-1.5 z-20">
+                  <div
+                    className={`absolute right-0 ${activeRunId ? 'bottom-full mb-1.5' : 'mt-1.5'} w-52 bg-white border border-[#E5E7EB] rounded-xl shadow-lg py-1.5 z-20`}
+                  >
                     {models.map((m) => (
                       <button
                         key={m.id}
@@ -246,9 +390,9 @@ export const MainArea: React.FC<MainAreaProps> = ({
               {/* Send Button */}
               <button
                 onClick={handleSend}
-                disabled={!promptText.trim()}
+                disabled={!promptText.trim() || sending}
                 className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${
-                  promptText.trim()
+                  promptText.trim() && !sending
                     ? 'bg-[#171717] text-white hover:bg-black shadow-xs scale-100'
                     : 'bg-[#E5E7EB] text-[#9CA3AF] cursor-not-allowed scale-95'
                 }`}
@@ -261,11 +405,25 @@ export const MainArea: React.FC<MainAreaProps> = ({
         </div>
 
         {/* Try an Example */}
-        <ExampleCards
-          cards={exampleCardsData}
-          onSelectPrompt={(prompt) => setPromptText(prompt)}
-        />
+        {!activeRunId && (
+          <ExampleCards
+            cards={exampleCardsData}
+            onSelectPrompt={(prompt) => setPromptText(prompt)}
+          />
+        )}
       </main>
+      {activeRunId && showJumpToBottom && (
+        <button
+          type="button"
+          onClick={jumpToBottom}
+          style={{ bottom: jumpBottom }}
+          className="absolute left-1/2 -translate-x-1/2 z-20 w-10 h-10 rounded-full border border-[#E5E7EB] bg-white text-[#171717] shadow-lg flex items-center justify-center hover:bg-[#F9F9F8] transition-colors"
+          title="Langsung ke bagian paling bawah"
+          aria-label="Langsung ke bagian paling bawah"
+        >
+          <ArrowDown size={18} />
+        </button>
+      )}
     </main>
   );
 };

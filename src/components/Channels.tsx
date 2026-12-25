@@ -1,28 +1,66 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Box, Key, Globe, CheckCircle2, Eye, EyeOff, Wifi } from 'lucide-react';
+import { api, ConfigRow } from '../lib/api';
 
 interface ChannelsProps {
   onOpenWorkspaceModal: () => void;
 }
 
 export const Channels: React.FC<ChannelsProps> = ({ onOpenWorkspaceModal }) => {
-  const [apiKey, setApiKey] = useState('omr_live_9f83726a10bc4892e');
-  const [localUrl, setLocalUrl] = useState('http://localhost:4000/v1');
+  const [apiKey, setApiKey] = useState('');
+  const [localUrl, setLocalUrl] = useState('');
+  const [scriptingModel, setScriptingModel] = useState(
+    'antigravity/gemini-3-flash',
+  );
+  const [hasKey, setHasKey] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState<string | null>(null);
 
-  const handleSave = () => {
-    setIsSaved(true);
-    setTimeout(() => setIsSaved(false), 3000);
+  useEffect(() => {
+    api<ConfigRow>('/config')
+      .then((config) => {
+        setLocalUrl(config.baseUrl);
+        setScriptingModel(config.scriptingModel);
+        setHasKey(config.hasKey);
+        if (config.hasKey)
+          api<{ apiKey: string }>('/config/key')
+            .then((result) => setApiKey(result.apiKey))
+            .catch((error) => setConnectionStatus(error.message));
+      })
+      .catch((error) => setConnectionStatus(error.message));
+  }, []);
+
+  const handleSave = async () => {
+    try {
+      await api('/config', {
+        method: 'PUT',
+        body: JSON.stringify({ baseUrl: localUrl, apiKey, scriptingModel }),
+      });
+      setHasKey(Boolean(apiKey || hasKey));
+      setIsSaved(true);
+      setConnectionStatus(null);
+      setTimeout(() => setIsSaved(false), 3000);
+    } catch (error) {
+      setConnectionStatus(
+        error instanceof Error ? error.message : 'Gagal menyimpan key.',
+      );
+    }
   };
 
-  const handleCheckConnection = () => {
+  const handleCheckConnection = async () => {
     setConnectionStatus('Connecting...');
-    setTimeout(() => {
+    try {
+      await api('/config/test', {
+        method: 'POST',
+        body: JSON.stringify({ baseUrl: localUrl, apiKey }),
+      });
       setConnectionStatus('Connected Successfully!');
-      setTimeout(() => setConnectionStatus(null), 3500);
-    }, 1000);
+    } catch (error) {
+      setConnectionStatus(
+        error instanceof Error ? error.message : 'Koneksi gagal.',
+      );
+    }
   };
 
   return (
@@ -47,7 +85,7 @@ export const Channels: React.FC<ChannelsProps> = ({ onOpenWorkspaceModal }) => {
             API Key Configuration
           </h2>
           <p className="text-xs text-[#6B7280]">
-            Configure your local gateway and API key to route AI requests
+            Configure your OmniRoute gateway and API key to route AI requests
             securely.
           </p>
         </div>
@@ -58,7 +96,7 @@ export const Channels: React.FC<ChannelsProps> = ({ onOpenWorkspaceModal }) => {
           <div className="space-y-1.5">
             <label className="flex items-center gap-2 text-xs font-semibold text-[#171717]">
               <Key size={15} className="text-amber-600" />
-              <span>Api Key</span>
+              <span>OmniRoute API Key {hasKey ? '· tersimpan' : ''}</span>
             </label>
             <div className="relative">
               <input
@@ -83,7 +121,7 @@ export const Channels: React.FC<ChannelsProps> = ({ onOpenWorkspaceModal }) => {
           <div className="space-y-1.5">
             <label className="flex items-center gap-2 text-xs font-semibold text-[#171717]">
               <Globe size={15} className="text-indigo-600" />
-              <span>Local Gateway URL</span>
+              <span>OmniRoute Gateway URL</span>
             </label>
             <input
               type="text"
@@ -105,7 +143,9 @@ export const Channels: React.FC<ChannelsProps> = ({ onOpenWorkspaceModal }) => {
                 <span>Check Connection</span>
               </button>
               {connectionStatus && (
-                <span className="text-[11px] font-medium text-[#047857] animate-pulse">
+                <span
+                  className={`text-[11px] font-medium ${connectionStatus === 'Connected Successfully!' ? 'text-[#047857]' : 'text-[#DC2626]'}`}
+                >
                   {connectionStatus}
                 </span>
               )}

@@ -1,0 +1,91 @@
+CREATE TABLE IF NOT EXISTS settings (
+  id TINYINT UNSIGNED PRIMARY KEY,
+  omniroute_base_url VARCHAR(500) NOT NULL DEFAULT '',
+  omniroute_key_ciphertext TEXT NULL,
+  scripting_model VARCHAR(160) NOT NULL DEFAULT 'antigravity/gemini-3-flash',
+  image_engine VARCHAR(40) NOT NULL DEFAULT 'hermes',
+  video_engine VARCHAR(40) NOT NULL DEFAULT 'omni_manual',
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS workspaces (
+  id CHAR(36) PRIMARY KEY,
+  name VARCHAR(160) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS runs (
+  id CHAR(36) PRIMARY KEY,
+  brief TEXT NOT NULL,
+  style VARCHAR(500) NOT NULL,
+  episode_count SMALLINT UNSIGNED NOT NULL,
+  status VARCHAR(24) NOT NULL DEFAULT 'planning',
+  error_message TEXT NULL,
+  visual_bible TEXT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS tasks (
+  id CHAR(36) PRIMARY KEY,
+  workspace_id CHAR(36) NULL,
+  run_id CHAR(36) NULL,
+  title VARCHAR(200) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY (run_id),
+  INDEX (workspace_id, updated_at),
+  CONSTRAINT fk_task_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE SET NULL,
+  CONSTRAINT fk_task_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS characters (
+  id CHAR(36) PRIMARY KEY,
+  run_id CHAR(36) NOT NULL,
+  name VARCHAR(120) NOT NULL,
+  description TEXT NOT NULL,
+  image_prompt TEXT NOT NULL,
+  image_path VARCHAR(500) NULL,
+  INDEX (run_id),
+  CONSTRAINT fk_character_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS episodes (
+  id CHAR(36) PRIMARY KEY,
+  run_id CHAR(36) NOT NULL,
+  number SMALLINT UNSIGNED NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  summary TEXT NOT NULL,
+  duration_seconds SMALLINT UNSIGNED NOT NULL DEFAULT 60,
+  UNIQUE KEY (run_id, number),
+  CONSTRAINT fk_episode_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS shots (
+  id CHAR(36) PRIMARY KEY,
+  episode_id CHAR(36) NOT NULL,
+  number TINYINT UNSIGNED NOT NULL,
+  start_second SMALLINT UNSIGNED NOT NULL,
+  end_second SMALLINT UNSIGNED NOT NULL,
+  duration_seconds TINYINT UNSIGNED NOT NULL,
+  story_change TEXT NOT NULL,
+  storyboard TEXT NOT NULL,
+  action_text TEXT NOT NULL,
+  dialogue_text TEXT NOT NULL,
+  camera_text TEXT NOT NULL,
+  beats_json LONGTEXT NOT NULL,
+  image_prompt TEXT NOT NULL,
+  video_prompt LONGTEXT NOT NULL,
+  image_path VARCHAR(500) NULL,
+  UNIQUE KEY (episode_id, number),
+  CONSTRAINT fk_shot_episode FOREIGN KEY (episode_id) REFERENCES episodes(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS actions (
+  id CHAR(36) PRIMARY KEY,
+  run_id CHAR(36) NOT NULL,
+  target_type VARCHAR(24) NOT NULL,
+  target_id CHAR(36) NOT NULL,
+  kind VARCHAR(32) NOT NULL,
+  status VARCHAR(24) NOT NULL DEFAULT 'pending',
+  error_message TEXT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX (run_id, status),
+  CONSTRAINT fk_action_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+);
+INSERT IGNORE INTO settings (id) VALUES (1);

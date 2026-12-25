@@ -24,6 +24,8 @@ interface SidebarProps {
   activeTaskId: string;
   onSelectTask: (id: string) => void;
   projects: ProjectItem[];
+  activeProjectId: string | null;
+  onSelectProject: (id: string) => void;
   onNewProject: () => void;
   onNewTask: () => void;
   onDeleteProject: (id: string) => void;
@@ -41,6 +43,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeTaskId,
   onSelectTask,
   projects,
+  activeProjectId,
+  onSelectProject,
   onNewProject,
   onNewTask,
   onDeleteProject,
@@ -144,9 +148,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {projects.map((proj) => (
                 <div
                   key={proj.id}
+                  onClick={() => onSelectProject(proj.id)}
                   className={`group relative flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#4B5563] cursor-pointer ${
                     collapsed ? 'justify-center px-0' : ''
-                  }`}
+                  } ${activeProjectId === proj.id ? 'bg-[#EAEAE8]' : ''}`}
                   title={collapsed ? proj.name : undefined}
                 >
                   <div className="flex items-center gap-2.5 overflow-hidden">

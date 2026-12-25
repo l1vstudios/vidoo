@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { MainArea } from './components/MainArea';
 import { PickYourEngine } from './components/PickYourEngine';
@@ -6,113 +6,206 @@ import { Channels } from './components/Channels';
 import { VidooApi } from './components/VidooApi';
 import { WorkspaceModal } from './components/WorkspaceModal';
 import { TaskItem, ProjectItem } from './types';
+import { api } from './lib/api';
+
+interface StoredTask {
+  id: string;
+  title: string;
+  runId: string | null;
+  workspaceId: string | null;
+  workspaceName: string | null;
+}
+
+function errorText(error: unknown) {
+  return error instanceof Error ? error.message : 'Permintaan gagal.';
+}
 
 export const App: React.FC = () => {
   const [collapsed, setCollapsed] = useState(false);
   const [activeNav, setActiveNav] = useState('task');
-  const [activeTaskId, setActiveTaskId] = useState('t1');
+  const [activeTaskId, setActiveTaskId] = useState('');
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(
+    null,
+  );
   const [isWorkspaceModalOpen, setIsWorkspaceModalOpen] = useState(false);
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
 
-  const [projects, setProjects] = useState<ProjectItem[]>([
-    { id: 'p1', name: 'Cinematic Teaser v2' },
-    { id: 'p2', name: 'Financial Q4 Report' },
-    { id: 'p3', name: 'React UI System' },
-  ]);
+  useEffect(() => {
+    let stopped = false;
+    let timer: number | undefined;
+    const load = async () => {
+      try {
+        const [workspaces, storedTasks] = await Promise.all([
+          api<ProjectItem[]>('/workspaces'),
+          api<StoredTask[]>('/tasks'),
+        ]);
+        if (stopped) return;
+        setProjects(workspaces);
+        setTasks(
+          storedTasks.map((task) => ({
+            id: task.id,
+            title: task.title,
+            active: false,
+            project: task.workspaceName || '',
+            runId: task.runId,
+            workspaceId: task.workspaceId,
+          })),
+        );
+        setActiveWorkspaceId(workspaces[0]?.id || null);
+        setActiveTaskId(storedTasks[0]?.id || '');
+        if (timer) window.clearInterval(timer);
+      } catch {
+        /* Electron may load before Bun finishes starting. */
+      }
+    };
+    void load();
+    timer = window.setInterval(load, 1500);
+    return () => {
+      stopped = true;
+      if (timer) window.clearInterval(timer);
+    };
+  }, []);
 
-  const [tasks, setTasks] = useState<TaskItem[]>([
-    {
-      id: 't1',
-      title: 'Generate 4K Video Teaser',
-      active: true,
-      project: 'Cinematic Teaser v2',
-    },
-    {
-      id: 't2',
-      title: 'Summarize Q4 PDF Report',
-      active: false,
-      project: 'Financial Q4 Report',
-    },
-    {
-      id: 't3',
-      title: 'Design Modular Components',
-      active: false,
-      project: 'React UI System',
-    },
-    {
-      id: 't4',
-      title: 'Export Storyboard Deck',
-      active: false,
-      project: 'Cinematic Teaser v2',
-    },
-  ]);
+  const activeTask = tasks.find((task) => task.id === activeTaskId);
+  const report = (error: unknown) => window.alert(errorText(error));
 
-  const handleNewProject = () => {
-    const name = prompt('Enter new workspace name:');
-    if (name) {
-      setProjects((prev) => [...prev, { id: `p_${Date.now()}`, name }]);
+  const handleNewProject = async () => {
+    const name = window.prompt('Enter new workspace name:')?.trim();
+    if (!name) return;
+    try {
+      const workspace = await api<ProjectItem>('/workspaces', {
+        method: 'POST',
+        body: JSON.stringify({ name }),
+      });
+      setProjects((previous) => [workspace, ...previous]);
+      setActiveWorkspaceId(workspace.id);
+    } catch (error) {
+      report(error);
     }
   };
 
-  const handleNewTask = () => {
-    const title = prompt('Enter new task title:');
-    if (title) {
-      const newTask: TaskItem = {
-        id: `t_${Date.now()}`,
+  const handleNewTask = async () => {
+    const title = window.prompt('Enter new task title:')?.trim();
+    if (!title) return;
+    try {
+      const task = await api<StoredTask>('/tasks', {
+        method: 'POST',
+        body: JSON.stringify({ title, workspaceId: activeWorkspaceId }),
+      });
+      setTasks((previous) => [
+        {
+          id: task.id,
+          title,
+          active: true,
+          project:
+            projects.find((project) => project.id === activeWorkspaceId)
+              ?.name || '',
+          runId: null,
+          workspaceId: activeWorkspaceId,
+        },
+        ...previous,
+      ]);
+      setActiveTaskId(task.id);
+      setActiveNav('task');
+    } catch (error) {
+      report(error);
+    }
+  };
+
+  const handleDeleteProject = async (id: string) => {
+    try {
+      await api(`/workspaces/${id}`, { method: 'DELETE' });
+      setProjects((previous) =>
+        previous.filter((project) => project.id !== id),
+      );
+      setTasks((previous) =>
+        previous.map((task) =>
+          task.workspaceId === id
+            ? { ...task, workspaceId: null, project: '' }
+            : task,
+        ),
+      );
+      if (activeWorkspaceId === id) setActiveWorkspaceId(null);
+    } catch (error) {
+      report(error);
+    }
+  };
+
+  const handleDeleteTask = async (id: string) => {
+    try {
+      await api(`/tasks/${id}`, { method: 'DELETE' });
+      setTasks((previous) => previous.filter((task) => task.id !== id));
+      if (activeTaskId === id)
+        setActiveTaskId(tasks.find((task) => task.id !== id)?.id || '');
+    } catch (error) {
+      report(error);
+    }
+  };
+
+  const handleRenameProject = async (id: string, name: string) => {
+    try {
+      await api(`/workspaces/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name }),
+      });
+      setProjects((previous) =>
+        previous.map((project) =>
+          project.id === id ? { ...project, name } : project,
+        ),
+      );
+      setTasks((previous) =>
+        previous.map((task) =>
+          task.workspaceId === id ? { ...task, project: name } : task,
+        ),
+      );
+    } catch (error) {
+      report(error);
+    }
+  };
+
+  const handleRenameTask = async (id: string, title: string) => {
+    try {
+      await api(`/tasks/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ title }),
+      });
+      setTasks((previous) =>
+        previous.map((task) => (task.id === id ? { ...task, title } : task)),
+      );
+    } catch (error) {
+      report(error);
+    }
+  };
+
+  const handleSubmitPrompt = (
+    brief: string,
+    _model: string,
+    runId: string,
+    taskId: string,
+  ) => {
+    const title = brief.slice(0, 30) + (brief.length > 30 ? '...' : '');
+    setTasks((previous) => {
+      const existing = previous.find((task) => task.id === taskId);
+      const updated: TaskItem = {
+        id: taskId,
         title,
         active: true,
-        project: projects[0]?.name || 'General',
+        project:
+          existing?.project ||
+          projects.find((project) => project.id === activeWorkspaceId)?.name ||
+          '',
+        runId,
+        workspaceId: existing?.workspaceId || activeWorkspaceId,
       };
-      setTasks((prev) =>
-        prev.map((t) => ({ ...t, active: false })).concat(newTask),
-      );
-      setActiveTaskId(newTask.id);
-    }
-  };
-
-  const handleDeleteProject = (id: string) => {
-    setProjects((prev) => prev.filter((p) => p.id !== id));
-  };
-
-  const handleDeleteTask = (id: string) => {
-    setTasks((prev) => prev.filter((t) => t.id !== id));
-    if (activeTaskId === id) {
-      const remaining = tasks.filter((t) => t.id !== id);
-      if (remaining.length > 0) {
-        setActiveTaskId(remaining[0].id);
-      }
-    }
-  };
-
-  const handleRenameProject = (id: string, newName: string) => {
-    setProjects((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, name: newName } : p)),
-    );
-  };
-
-  const handleRenameTask = (id: string, newTitle: string) => {
-    setTasks((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, title: newTitle } : t)),
-    );
-  };
-
-  const handleSelectTask = (id: string) => {
-    setActiveTaskId(id);
-    setTasks((prev) => prev.map((t) => ({ ...t, active: t.id === id })));
-  };
-
-  const handleSubmitPrompt = (prompt: string, model: string) => {
-    console.log('Prompt submitted:', { prompt, model, activeTaskId });
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id === activeTaskId) {
-          return {
-            ...t,
-            title: prompt.slice(0, 30) + (prompt.length > 30 ? '...' : ''),
-          };
-        }
-        return t;
-      }),
-    );
+      return [
+        updated,
+        ...previous
+          .filter((task) => task.id !== taskId)
+          .map((task) => ({ ...task, active: false })),
+      ];
+    });
+    setActiveTaskId(taskId);
   };
 
   return (
@@ -124,8 +217,13 @@ export const App: React.FC = () => {
         onSelectNav={setActiveNav}
         tasks={tasks}
         activeTaskId={activeTaskId}
-        onSelectTask={handleSelectTask}
+        onSelectTask={(id) => {
+          setActiveTaskId(id);
+          setActiveNav('task');
+        }}
         projects={projects}
+        activeProjectId={activeWorkspaceId}
+        onSelectProject={setActiveWorkspaceId}
         onNewProject={handleNewProject}
         onNewTask={handleNewTask}
         onDeleteProject={handleDeleteProject}
@@ -145,11 +243,18 @@ export const App: React.FC = () => {
         <MainArea
           onOpenWorkspaceModal={() => setIsWorkspaceModalOpen(true)}
           onSubmitPrompt={handleSubmitPrompt}
+          activeRunId={activeTask?.runId || null}
+          draftTaskId={activeTask && !activeTask.runId ? activeTask.id : null}
+          workspaceId={activeTask?.workspaceId || activeWorkspaceId}
         />
       )}
       <WorkspaceModal
         isOpen={isWorkspaceModalOpen}
         onClose={() => setIsWorkspaceModalOpen(false)}
+        workspaceName={
+          projects.find((project) => project.id === activeWorkspaceId)?.name ||
+          null
+        }
       />
     </div>
   );

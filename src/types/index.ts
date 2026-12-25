@@ -3,6 +3,8 @@ export interface TaskItem {
   title: string;
   active: boolean;
   project: string;
+  runId: string | null;
+  workspaceId: string | null;
 }
 
 export interface ProjectItem {
