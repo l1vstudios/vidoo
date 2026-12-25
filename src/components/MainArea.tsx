@@ -96,15 +96,30 @@ export const MainArea: React.FC<MainAreaProps> = ({
 
   const models: ModelItem[] = [
     { id: 'storyboard', name: 'Storyboard', provider: 'Vidoo AI' },
+    { id: 'chat', name: 'Brainstorming Chat', provider: 'General LLM' },
   ];
+  const [chatMessages, setChatMessages] = useState<{ id: string; role: string; content: string }[]>([]);
+  const [isChatMode, setIsChatMode] = useState(false);
 
-  // Auto-resize textarea
   useEffect(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
-      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 150)}px`;
+    setIsChatMode(selectedModel === 'Brainstorming Chat');
+    if (selectedModel === 'Brainstorming Chat' && draftTaskId) {
+      api<{ id: string; role: string; content: string }[]>(`/tasks/${draftTaskId}/chat`)
+        .then(setChatMessages)
+        .catch(() => setChatMessages([]));
     }
-  }, [promptText]);
+  }, [selectedModel, draftTaskId]);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest('.dropdown-container')) {
+        setIsSkillDropdownOpen(false);
+        setIsModelDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const refresh = () => {
     if (!activeRunId) {
@@ -159,6 +174,20 @@ export const MainArea: React.FC<MainAreaProps> = ({
     setError('');
     try {
       const brief = promptText.trim();
+      if (selectedModel === 'Brainstorming Chat' && draftTaskId) {
+        const res = await api<{ reply: string }>(`/tasks/${draftTaskId}/chat`, {
+          method: 'POST',
+          body: JSON.stringify({ message: brief }),
+        });
+        setChatMessages((prev) => [
+          ...prev,
+          { id: crypto.randomUUID(), role: 'user', content: brief },
+          { id: crypto.randomUUID(), role: 'assistant', content: res.reply },
+        ]);
+        setPromptText('');
+        setSending(false);
+        return;
+      }
       const result = await api<{ id: string; taskId: string }>('/runs', {
         method: 'POST',
         body: JSON.stringify({
@@ -233,6 +262,31 @@ export const MainArea: React.FC<MainAreaProps> = ({
               {error && <p className="text-xs text-red-600">{error}</p>}
             </div>
           </div>
+        ) : isChatMode ? (
+          <div className="flex-1 min-h-0 overflow-y-auto pt-4 pb-4 space-y-4 px-2">
+            {chatMessages.length === 0 ? (
+              <div className="text-center text-[#9CA3AF] text-xs py-8">
+                Mulai percakapan brainstorming dengan Vidoo Brainstorming AI...
+              </div>
+            ) : (
+              chatMessages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
+                >
+                  <div
+                    className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm whitespace-pre-wrap ${
+                      msg.role === 'user'
+                        ? 'bg-[#171717] text-white rounded-br-sm'
+                        : 'bg-[#F3F4F6] text-[#171717] rounded-bl-sm border border-[#E5E7EB]'
+                    }`}
+                  >
+                    {msg.content}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         ) : error ? (
           <p className="text-xs text-red-600">{error}</p>
         ) : null}
@@ -293,7 +347,7 @@ export const MainArea: React.FC<MainAreaProps> = ({
             {/* Right Controls: Both Dropdowns & Send Button */}
             <div className="flex items-center gap-2">
               {/* Skills Dropdown */}
-              <div className="relative">
+              <div className="relative dropdown-container">
                 <button
                   onClick={() => setIsSkillDropdownOpen(!isSkillDropdownOpen)}
                   className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium text-[#4B5563] hover:bg-[#F3F4F6] transition-colors border border-[#E5E7EB]"
@@ -348,7 +402,7 @@ export const MainArea: React.FC<MainAreaProps> = ({
               </div>
 
               {/* Model Dropdown */}
-              <div className="relative">
+              <div className="relative dropdown-container">
                 <button
                   onClick={() => setIsModelDropdownOpen(!isModelDropdownOpen)}
                   className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium text-[#4B5563] hover:bg-[#F3F4F6] transition-colors border border-[#E5E7EB]"

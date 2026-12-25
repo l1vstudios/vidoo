@@ -4,6 +4,7 @@ import { MainArea } from './components/MainArea';
 import { PickYourEngine } from './components/PickYourEngine';
 import { Channels } from './components/Channels';
 import { VidooApi } from './components/VidooApi';
+import { Pricing } from './components/Pricing';
 import { WorkspaceModal } from './components/WorkspaceModal';
 import { TaskItem, ProjectItem } from './types';
 import { api } from './lib/api';
@@ -71,32 +72,30 @@ export const App: React.FC = () => {
   const report = (error: unknown) => window.alert(errorText(error));
 
   const handleNewProject = async () => {
-    const name = window.prompt('Enter new workspace name:')?.trim();
-    if (!name) return;
     try {
       const workspace = await api<ProjectItem>('/workspaces', {
         method: 'POST',
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({ name: `Workspace ${projects.length + 1}` }),
       });
       setProjects((previous) => [workspace, ...previous]);
       setActiveWorkspaceId(workspace.id);
+      setActiveTaskId('');
+      setActiveNav('task');
     } catch (error) {
       report(error);
     }
   };
 
   const handleNewTask = async () => {
-    const title = window.prompt('Enter new task title:')?.trim();
-    if (!title) return;
     try {
       const task = await api<StoredTask>('/tasks', {
         method: 'POST',
-        body: JSON.stringify({ title, workspaceId: activeWorkspaceId }),
+        body: JSON.stringify({ title: 'New Storyboard', workspaceId: activeWorkspaceId }),
       });
       setTasks((previous) => [
         {
           id: task.id,
-          title,
+          title: 'New Storyboard',
           active: true,
           project:
             projects.find((project) => project.id === activeWorkspaceId)
@@ -115,7 +114,7 @@ export const App: React.FC = () => {
 
   const handleDeleteProject = async (id: string) => {
     try {
-      await api(`/workspaces/${id}`, { method: 'DELETE' });
+      const res = await api<{ ok?: boolean }>(`/workspaces/${id}`, { method: 'DELETE' });
       setProjects((previous) =>
         previous.filter((project) => project.id !== id),
       );
@@ -134,7 +133,7 @@ export const App: React.FC = () => {
 
   const handleDeleteTask = async (id: string) => {
     try {
-      await api(`/tasks/${id}`, { method: 'DELETE' });
+      await api<{ ok?: boolean }>(`/tasks/${id}`, { method: 'DELETE' });
       setTasks((previous) => previous.filter((task) => task.id !== id));
       if (activeTaskId === id)
         setActiveTaskId(tasks.find((task) => task.id !== id)?.id || '');
@@ -219,11 +218,19 @@ export const App: React.FC = () => {
         activeTaskId={activeTaskId}
         onSelectTask={(id) => {
           setActiveTaskId(id);
+          const task = tasks.find((t) => t.id === id);
+          if (task && task.workspaceId) {
+            setActiveWorkspaceId(task.workspaceId);
+          }
           setActiveNav('task');
         }}
         projects={projects}
         activeProjectId={activeWorkspaceId}
-        onSelectProject={setActiveWorkspaceId}
+        onSelectProject={(id) => {
+          setActiveWorkspaceId(id);
+          setActiveTaskId('');
+          setActiveNav('task');
+        }}
         onNewProject={handleNewProject}
         onNewTask={handleNewTask}
         onDeleteProject={handleDeleteProject}
@@ -235,6 +242,8 @@ export const App: React.FC = () => {
         <Channels onOpenWorkspaceModal={() => setIsWorkspaceModalOpen(true)} />
       ) : activeNav === 'vidoo-api' ? (
         <VidooApi onOpenWorkspaceModal={() => setIsWorkspaceModalOpen(true)} />
+      ) : activeNav === 'pricing' ? (
+        <Pricing onOpenWorkspaceModal={() => setIsWorkspaceModalOpen(true)} />
       ) : activeNav === 'plugin' ? (
         <PickYourEngine
           onOpenWorkspaceModal={() => setIsWorkspaceModalOpen(true)}

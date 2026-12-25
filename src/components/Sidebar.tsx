@@ -56,12 +56,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [activeMenuType, setActiveMenuType] = useState<
     'project' | 'task' | null
   >(null);
+  const [renameData, setRenameData] = useState<{
+    id: string;
+    type: 'project' | 'task';
+    title: string;
+  } | null>(null);
+  const [inputVal, setInputVal] = useState('');
 
   const navItems = [
     { id: 'task', label: 'Task', icon: PlusCircle },
     { id: 'channels', label: 'Api Key', icon: Key },
     { id: 'vidoo-api', label: 'Vidoo Api', icon: Code2 },
-    { id: 'workspace', label: 'Workspace', icon: LayoutGrid },
+    { id: 'pricing', label: 'Pricing', icon: LayoutGrid },
     { id: 'plugin', label: 'Pick Your Engine', icon: Puzzle },
   ];
 
@@ -120,103 +126,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </div>
 
-      {/* Scrollable Content: Workspaces & Tasks */}
+      {/* Scrollable Content: Tasks */}
       <div className="flex-1 overflow-y-auto px-3 py-3 space-y-5">
-        {/* Workspaces Section */}
-        <div>
-          {!collapsed && (
-            <div className="flex items-center justify-between px-2 mb-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
-                Workspaces
-              </span>
-              <button
-                onClick={onNewProject}
-                className="p-1 rounded text-[#6B7280] hover:bg-[#EAEAE8] hover:text-[#171717]"
-                title="New Workspace"
-              >
-                <FolderPlus size={15} />
-              </button>
-            </div>
-          )}
-          {projects.length === 0 && !collapsed ? (
-            <div className="flex flex-col items-center justify-center py-4 text-[#9CA3AF] space-y-1">
-              <PackageOpen size={20} strokeWidth={1.5} />
-              <span className="text-[11px] font-medium">Empty</span>
-            </div>
-          ) : (
-            <div className="space-y-0.5">
-              {projects.map((proj) => (
-                <div
-                  key={proj.id}
-                  onClick={() => onSelectProject(proj.id)}
-                  className={`group relative flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#4B5563] cursor-pointer ${
-                    collapsed ? 'justify-center px-0' : ''
-                  } ${activeProjectId === proj.id ? 'bg-[#EAEAE8]' : ''}`}
-                  title={collapsed ? proj.name : undefined}
-                >
-                  <div className="flex items-center gap-2.5 overflow-hidden">
-                    <Folder size={15} className="text-[#9CA3AF] shrink-0" />
-                    {!collapsed && (
-                      <span className="truncate">{proj.name}</span>
-                    )}
-                  </div>
-
-                  {!collapsed && (
-                    <div className="relative">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setActiveMenuId(
-                            activeMenuId === proj.id ? null : proj.id,
-                          );
-                          setActiveMenuType('project');
-                        }}
-                        className="p-1 rounded text-[#9CA3AF] hover:text-[#171717]"
-                      >
-                        <MoreHorizontal size={14} />
-                      </button>
-
-                      {activeMenuId === proj.id &&
-                        activeMenuType === 'project' && (
-                          <div className="absolute right-0 mt-1 w-36 bg-white border border-[#E5E7EB] rounded-xl shadow-lg py-1 z-30 space-y-0.5">
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                const newName = prompt(
-                                  'Enter new workspace name:',
-                                  proj.name,
-                                );
-                                if (newName) {
-                                  onRenameProject(proj.id, newName);
-                                }
-                                setActiveMenuId(null);
-                              }}
-                              className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#374151] hover:bg-[#F3F4F6]"
-                            >
-                              <Edit2 size={13} />
-                              <span>Rename</span>
-                            </button>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onDeleteProject(proj.id);
-                                setActiveMenuId(null);
-                              }}
-                              className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#DC2626] hover:bg-[#FEF2F2]"
-                            >
-                              <Trash2 size={13} />
-                              <span>Delete</span>
-                            </button>
-                          </div>
-                        )}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
         {/* Tasks Section */}
         <div>
           {!collapsed && (
@@ -274,18 +185,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                         {activeMenuId === task.id &&
                           activeMenuType === 'task' && (
-                            <div className="absolute right-0 mt-1 w-36 bg-white border border-[#E5E7EB] rounded-xl shadow-lg py-1 z-30 space-y-0.5">
+                            <div className="absolute right-0 mt-1 w-36 bg-white border border-[#E5E7EB] rounded-xl shadow-2xl py-1 z-[100] space-y-0.5">
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  const newTitle = prompt(
-                                    'Enter new task title:',
-                                    task.title,
-                                  );
-                                  if (newTitle) {
-                                    onRenameTask(task.id, newTitle);
-                                  }
                                   setActiveMenuId(null);
+                                  setRenameData({
+                                    id: task.id,
+                                    type: 'task',
+                                    title: task.title,
+                                  });
+                                  setInputVal(task.title);
                                 }}
                                 className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#374151] hover:bg-[#F3F4F6]"
                               >
@@ -340,6 +250,59 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
       </div>
+      {renameData && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-xl border border-[#E5E7EB]">
+            <h3 className="font-semibold text-sm">
+              {renameData.type === 'project' ? 'Rename Workspace' : 'Rename Task'}
+            </h3>
+            <input
+              type="text"
+              value={inputVal}
+              onChange={(e) => setInputVal(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  if (inputVal.trim()) {
+                    if (renameData.type === 'project') {
+                      onRenameProject(renameData.id, inputVal.trim());
+                    } else {
+                      onRenameTask(renameData.id, inputVal.trim());
+                    }
+                  }
+                  setRenameData(null);
+                } else if (e.key === 'Escape') {
+                  setRenameData(null);
+                }
+              }}
+              autoFocus
+              className="w-full px-3 py-2 border border-[#E5E7EB] rounded-xl text-xs focus:outline-none focus:border-[#171717]"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setRenameData(null)}
+                className="px-3 py-1.5 rounded-lg border border-[#E5E7EB] text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  if (inputVal.trim()) {
+                    if (renameData.type === 'project') {
+                      onRenameProject(renameData.id, inputVal.trim());
+                    } else {
+                      onRenameTask(renameData.id, inputVal.trim());
+                    }
+                  }
+                  setRenameData(null);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-[#171717] text-white text-xs"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </aside>
   );
 };

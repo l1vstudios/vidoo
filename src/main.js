@@ -1,9 +1,41 @@
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog } from 'electron';
 import path from 'node:path';
 import started from 'electron-squirrel-startup';
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, writeFileSync } from 'node:fs';
+import { homedir, platform } from 'node:os';
+import { mkdirSync } from 'node:fs';
+
+// IPC for downloading images with custom folder and filename
+ipcMain.handle('download-image', async (event, { url, defaultFolder, defaultFilename }) => {
+  try {
+    const defaultPath = path.join(
+      app.getPath('downloads'),
+      defaultFolder || 'VidooAssets',
+      defaultFilename || 'image.png',
+    );
+    const result = await dialog.showSaveDialog({
+      title: 'Simpan Gambar',
+      defaultPath,
+      buttonLabel: 'Simpan',
+      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'webp'] }],
+    });
+
+    if (result.canceled || !result.filePath) {
+      return { ok: false, canceled: true };
+    }
+
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('Gagal mengambil gambar dari server.');
+    const arrayBuffer = await response.arrayBuffer();
+    
+    mkdirSync(path.dirname(result.filePath), { recursive: true });
+    writeFileSync(result.filePath, Buffer.from(arrayBuffer));
+    return { ok: true, filePath: result.filePath };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Gagal menyimpan.' };
+  }
+});
 
 let backendProcess;
 
@@ -55,12 +87,14 @@ if (started) {
 const createWindow = () => {
   // Create the browser window.
   const mainWindow = new BrowserWindow({
-    width: 800,
-    height: 600,
+    width: 1280,
+    height: 800,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
     },
   });
+
+  mainWindow.maximize();
 
   // and load the index.html of the app.
   if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
@@ -70,9 +104,6 @@ const createWindow = () => {
       path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`),
     );
   }
-
-  // Open the DevTools.
-  mainWindow.webContents.openDevTools();
 };
 
 // This method will be called when Electron has finished

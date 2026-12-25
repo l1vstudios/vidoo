@@ -12,7 +12,7 @@
   },
   "main": ".vite/build/main.cjs",
   "scripts": {
-    "start": "electron-forge start",
+    "start": "bun run backend/server.ts & trap 'kill 0' EXIT; electron-forge start",
     "backend": "bun run backend/server.ts",
     "db:migrate": "bun run backend/migrate.ts",
     "test:director": "bun test backend/director.test.ts backend/superdirector_source.test.ts",

@@ -10,18 +10,30 @@ import {
   resolveStyles,
   parseJson,
   validateBible,
-  validateEpisode,
+  sanitizeAndPadEpisode,
   masterPrompt,
-  storyboardPrompt,
-  omniPrompt,
+  buildShotPlan,
+  normalizeShotForRecovery,
+  compileOmniPromptFromPlan,
+  compileStoryboardPromptFromPlan,
+  validateShotPlan,
   bibleInstruction,
   episodeInstruction,
+  type CharacterDraft,
+  type ShotDraft,
 } from './director';
 
 const dataDir = process.env.VIDOO_DATA_DIR || join(homedir(), '.vidoo');
 const assetDir = join(dataDir, 'generated');
 const secretPath = join(dataDir, 'secret');
 const port = 4187;
+// Image generation is opt-in; planning never starts rendering automatically.
+const autoImages = process.env.VIDOO_AUTO_IMAGES === '1';
+
+async function assertPlanning(id: string) {
+  const [run] = await db`SELECT status FROM runs WHERE id = ${id}`;
+  if (run?.status !== 'planning') throw new Error('Run tidak lagi aktif.');
+}
 
 async function secret() {
   const file = Bun.file(secretPath);
@@ -142,16 +154,16 @@ async function callOmni(prompt: string, row: any): Promise<any> {
 async function generateValidated<T>(
   prompt: string,
   row: any,
-  validate: (value: any) => T,
+  validate: (value: any) => T | Promise<T>,
 ): Promise<T> {
   let last: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const correction =
         attempt && last instanceof Error
-          ? `\nPrevious output failed validation: ${last.message}. Return corrected JSON with every required field and second.`
+          ? `\nPrevious output failed validation: ${last.message}. Return corrected JSON with every required field, complete dialogue turns, feasible speech timing, and all five concrete panels. Do not split dialogue into per-second fragments.`
           : '';
-      return validate(await callOmni(prompt + correction, row));
+      return await validate(await callOmni(prompt + correction, row));
     } catch (error) {
       if (
         error instanceof Error &&
@@ -163,6 +175,56 @@ async function generateValidated<T>(
     }
   }
   throw last;
+}
+
+// Single shared repair budget; no nested LLM retries inside shot recovery.
+const MAX_SHOT_REPAIRS = 2;
+async function recoverShot(runId:string, input:ShotDraft, duration:number, characters:CharacterDraft[], row:any, episode:number, index:number, previous?:ReturnType<typeof buildShotPlan>) {
+  let shot=structuredClone(input);
+  const seen=new Set<string>();
+  let failure='';
+  for(let attempt=0;attempt<=MAX_SHOT_REPAIRS;attempt++) {
+    await assertPlanning(runId);
+    try {
+      shot=normalizeShotForRecovery(shot,duration,previous);
+      const plan=buildShotPlan(shot,episode,index,duration,characters,previous);
+      const validation=validateShotPlan(plan);
+      if(!validation.valid) throw new Error(validation.errors.join('; '));
+      const videoPrompt=compileOmniPromptFromPlan(plan);
+      console.info(`[Vidoo] EP${episode} C${index} VALIDATED attempt=${attempt}`);
+      return {shot,plan,videoPrompt};
+    } catch(error) {
+      failure=error instanceof Error?error.message:String(error);
+      if(/Run tidak lagi aktif|OmniRoute menolak|Isi URL/.test(failure)) throw error;
+    }
+    if(attempt===MAX_SHOT_REPAIRS) break;
+    const signature=JSON.stringify([failure,shot]);
+    if(seen.has(signature)) break;
+    seen.add(signature);
+    console.info(`[Vidoo] EP${episode} C${index} AUTO_REPAIRING ${failure.split(':')[0]} attempt=${attempt+1}`);
+    const dialogueOnly=/DIALOGUE_DURATION_OVERFLOW/.test(failure);
+    const fields=dialogueOnly?['dialogueTurns']: /CAMERA/.test(failure)?['camera','coverageMode']: /ADDRESSEE|SPEAKER|DIALOGUE_REFERENCE/.test(failure)?['dialogueTurns']: /CONTINUITY_LOCATION/.test(failure)?['continuity','locationRef']: ['startState','endState','worldState','actionEvents','panels','beats'];
+    try {
+      const patch=await callOmni(`Repair only this shot. Return JSON object containing only changed fields from ${JSON.stringify(fields)}. Error: ${failure}. Duration ${duration}s. Preserve all story facts, actors, props and dialogue identity/order. For overflow shorten generated lines with a 15% timing margin; never truncate. For physical actions separate vocal events, include concrete panelProgress and stateAfter. Previous validated plan state: ${JSON.stringify(previous?.finalWorldState||previous?.endState||null)}. Roster: ${JSON.stringify(characters)}. Shot: ${JSON.stringify(shot)}`,row);
+      await assertPlanning(runId);
+      if(!patch || typeof patch!=='object' || Array.isArray(patch)) continue;
+      const next={...shot};
+      for(const field of fields) if(Object.prototype.hasOwnProperty.call(patch,field)) {
+        if(field==='dialogueTurns') {
+          const original=shot.dialogueTurns||[];
+          if(!Array.isArray(patch.dialogueTurns)||patch.dialogueTurns.length!==original.length) continue;
+          if(dialogueOnly && patch.dialogueTurns.every((t:any)=>typeof t?.line==='string'&&t.line.trim())) next.dialogueTurns=original.map((t,i)=>({...t,line:patch.dialogueTurns[i].line.trim()}));
+          else if(!dialogueOnly) next.dialogueTurns=original.map((t,i)=>({...t,addressee:typeof patch.dialogueTurns[i]?.addressee==='string'?patch.dialogueTurns[i].addressee:t.addressee}));
+        } else (next as any)[field]=patch[field];
+      }
+      shot=next;
+      if(shot.dialogueTurns) shot.dialogue=shot.dialogueTurns.map(t=>`${t.speaker}: ${t.line}`).join(' ');
+    } catch(error) {
+      if(error instanceof Error && /Run tidak lagi aktif|OmniRoute menolak|Isi URL/.test(error.message)) throw error;
+      console.warn(`[Vidoo] EP${episode} C${index} repair response rejected`);
+    }
+  }
+  throw new Error(`Episode ${episode}, shot ${index}: RECOVERY_EXHAUSTED: ${failure}`);
 }
 
 async function planRun(
@@ -179,12 +241,15 @@ async function planRun(
       row,
       validateBible,
     );
+    await assertPlanning(id);
     await db`UPDATE runs SET visual_bible = ${bible.visualBible} WHERE id = ${id}`;
     for (const character of bible.characters) {
       const characterId = crypto.randomUUID();
       const imagePrompt = masterPrompt(character, bible.visualBible);
       await db`INSERT INTO characters (id, run_id, name, description, image_prompt) VALUES (${characterId}, ${id}, ${character.name}, ${character.description}, ${imagePrompt})`;
-      await db`INSERT INTO actions (id, run_id, target_type, target_id, kind) VALUES (${crypto.randomUUID()}, ${id}, 'character', ${characterId}, 'master_image')`;
+      const actionId = crypto.randomUUID();
+      await db`INSERT INTO actions (id, run_id, target_type, target_id, kind, status) VALUES (${actionId}, ${id}, 'character', ${characterId}, 'master_image', 'allowed')`;
+      await executeAction(actionId);
     }
     let previous = '';
     for (let episodeNumber = 1; episodeNumber <= count; episodeNumber++) {
@@ -198,46 +263,42 @@ async function planRun(
           previous,
         )}`,
         row,
-        (value) =>
-          validateEpisode(
-            value,
-            bible.characters.map((character) => character.name),
-          ),
+        (value) => sanitizeAndPadEpisode(value, bible.characters.map(c => c.name)),
       );
-      previous = episode.summary;
+      const compiled: Array<{ shot: ShotDraft; duration: number; imagePrompt: string; videoPrompt: string; endState: string }> = [];
+      let previousPlan: ReturnType<typeof buildShotPlan> | undefined;
+      for (const [index, originalShot] of episode.shots.entries()) {
+        const duration=durations[index];
+        const {shot,plan,videoPrompt}=await recoverShot(id,originalShot,duration,bible.characters,row,episodeNumber,index+1,previousPlan);
+        const imagePrompt=compileStoryboardPromptFromPlan(plan,bible.visualBible);
+        compiled.push({shot:{...shot,camera:plan.cameraPlan,startState:plan.startState,endState:plan.endState},duration,imagePrompt,videoPrompt,endState:plan.endState});
+        previousPlan=plan;
+      }
+      await assertPlanning(id);
+      previous = `${episode.summary}\nLast shot END STATE: ${compiled[compiled.length - 1].endState}`;
       const episodeId = crypto.randomUUID();
       await db`INSERT INTO episodes (id, run_id, number, title, summary) VALUES (${episodeId}, ${id}, ${episodeNumber}, ${episode.title}, ${episode.summary})`;
       let start = 0;
-      for (const [index, shot] of episode.shots.entries()) {
+      for (const [index, entry] of compiled.entries()) {
+        await assertPlanning(id);
+        const { shot, duration, imagePrompt, videoPrompt } = entry;
         const shotId = crypto.randomUUID();
-        const duration = durations[index];
-        const imagePrompt = storyboardPrompt(
-          shot,
-          episodeNumber,
-          index + 1,
-          bible.characters,
-          bible.visualBible,
-        );
-        const videoPrompt = omniPrompt(
-          shot,
-          episodeNumber,
-          index + 1,
-          start,
-          duration,
-          bible.characters,
-          bible.visualBible,
-        );
         await db`INSERT INTO shots (id, episode_id, number, start_second, end_second, duration_seconds, story_change, storyboard, action_text, dialogue_text, camera_text, beats_json, image_prompt, video_prompt)
           VALUES (${shotId}, ${episodeId}, ${index + 1}, ${start}, ${start + duration}, ${duration}, ${shot.storyChange}, ${shot.storyboard}, ${shot.action}, ${shot.dialogue}, ${shot.camera}, ${JSON.stringify(shot.beats)}, ${imagePrompt}, ${videoPrompt})`;
         for (const kind of ['storyboard_image', 'video_manual']) {
-          await db`INSERT INTO actions (id, run_id, target_type, target_id, kind) VALUES (${crypto.randomUUID()}, ${id}, 'shot', ${shotId}, ${kind})`;
+          const actionId = crypto.randomUUID();
+          const st = kind === 'storyboard_image' ? 'allowed' : 'pending';
+          await db`INSERT INTO actions (id, run_id, target_type, target_id, kind, status) VALUES (${actionId}, ${id}, 'shot', ${shotId}, ${kind}, ${st})`;
+          if (kind === 'storyboard_image') {
+            await executeAction(actionId);
+          }
         }
         start += duration;
       }
     }
-    await db`UPDATE runs SET status = 'ready' WHERE id = ${id}`;
+    await db`UPDATE runs SET status = 'ready' WHERE id = ${id} AND status = 'planning'`;
   } catch (error) {
-    await db`UPDATE runs SET status = 'failed', error_message = ${error instanceof Error ? error.message : 'Gagal menyusun storyboard.'} WHERE id = ${id}`;
+    await db`UPDATE runs SET status = 'failed', error_message = ${error instanceof Error ? error.message : 'Gagal menyusun storyboard.'} WHERE id = ${id} AND status = 'planning'`;
   }
 }
 
@@ -273,7 +334,7 @@ async function hermesPython() {
   return version ? join(tools, version, 'bin', 'python3') : 'python3';
 }
 
-async function generateImage(prompt: string, references: string[]) {
+async function generateImage(prompt: string, references: string[], aspectRatio: string) {
   const root =
     process.env.VIDOO_HERMES_AGENT_ROOT ||
     join(homedir(), '.hermes', 'hermes-agent');
@@ -291,7 +352,7 @@ async function generateImage(prompt: string, references: string[]) {
       stderr: 'pipe',
     },
   );
-  proc.stdin.write(JSON.stringify({ prompt, aspectRatio: '9:16', references }));
+  proc.stdin.write(JSON.stringify({ prompt, aspectRatio, references }));
   proc.stdin.end();
   const [output, status] = await Promise.all([
     new Response(proc.stdout).text(),
@@ -310,7 +371,7 @@ async function generateImage(prompt: string, references: string[]) {
 
 async function executeAction(id: string) {
   const [action] = await db`SELECT * FROM actions WHERE id = ${id}`;
-  if (!action || action.status !== 'running') return;
+  if (!action || action.status !== 'allowed') return;
   try {
     if (action.kind === 'video_manual') {
       await db`UPDATE actions SET status = 'allowed' WHERE id = ${id}`;
@@ -337,14 +398,15 @@ async function executeAction(id: string) {
         );
       }
     }
-    const filename = await generateImage(prompt, references);
+    const filename = await generateImage(prompt, references, action.kind === 'storyboard_image' ? '16:9' : '9:16');
     if (action.kind === 'master_image')
       await db`UPDATE characters SET image_path = ${filename} WHERE id = ${action.target_id}`;
     else
       await db`UPDATE shots SET image_path = ${filename} WHERE id = ${action.target_id}`;
     await db`UPDATE actions SET status = 'done' WHERE id = ${id}`;
   } catch (error) {
-    await db`UPDATE actions SET status = 'failed', error_message = ${error instanceof Error ? error.message : 'Gagal menghasilkan gambar.'} WHERE id = ${id}`;
+    const errorMsg = error instanceof Error ? error.message : 'Gagal menghasilkan gambar.';
+    await db`UPDATE actions SET status = 'failed', error_message = ${errorMsg} WHERE id = ${id}`;
   }
 }
 
@@ -371,17 +433,24 @@ Bun.serve({
       !origin;
     if (!local) return json({ error: 'Origin tidak diizinkan.' }, 403);
     const headers = {
-      'access-control-allow-origin': origin || '*',
-      'access-control-allow-methods': 'GET,POST,PUT,PATCH,OPTIONS',
-      'access-control-allow-headers': 'content-type',
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+      'access-control-allow-headers': 'content-type, authorization',
     };
-    if (request.method === 'OPTIONS')
-      return new Response(null, { status: 204, headers });
+    if (request.method === 'OPTIONS') {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          ...headers,
+          'access-control-max-age': '86400',
+        },
+      });
+    }
     try {
       let response: Response;
       if (url.pathname === '/health' && request.method === 'GET') {
         await db`SELECT 1`;
-        response = json({ ok: true, database: 'vidoo' });
+        response = json({ ok: true, database: 'vidoo', promptCompiler: 'structured-v5-self-healing', autoImages });
       } else if (url.pathname === '/styles' && request.method === 'GET') {
         response = json(styles);
       } else if (url.pathname === '/config' && request.method === 'GET') {
@@ -539,6 +608,64 @@ Bun.serve({
         await db`DELETE FROM tasks WHERE id = ${id}`;
         if (task?.run_id) await db`DELETE FROM runs WHERE id = ${task.run_id}`;
         response = json({ ok: true });
+      } else if (
+        /^\/tasks\/[a-f0-9-]{36}\/chat$/.test(url.pathname) &&
+        request.method === 'GET'
+      ) {
+        const taskId = url.pathname.split('/')[2];
+        const messages = await db`SELECT id, role, content, created_at FROM chat_messages WHERE task_id = ${taskId} ORDER BY created_at ASC`;
+        response = json(messages);
+      } else if (
+        /^\/tasks\/[a-f0-9-]{36}\/chat$/.test(url.pathname) &&
+        request.method === 'POST'
+      ) {
+        const taskId = url.pathname.split('/')[2];
+        const input = await body(request);
+        const message = typeof input?.message === 'string' ? input.message.trim() : '';
+        if (!message) return json({ error: 'Pesan kosong.' }, 400);
+
+        const row = await config();
+        const key = await decrypt(row.omniroute_key_ciphertext);
+        if (!row.omniroute_base_url || !key)
+          return json({ error: 'Isi URL dan API key OmniRoute dahulu.' }, 400);
+
+        const userMsgId = crypto.randomUUID();
+        await db`INSERT INTO chat_messages (id, task_id, role, content) VALUES (${userMsgId}, ${taskId}, 'user', ${message})`;
+
+        const history = await db`SELECT role, content FROM chat_messages WHERE task_id = ${taskId} ORDER BY created_at ASC LIMIT 20`;
+        const endpoint = omniUrl(row.omniroute_base_url, 'chat/completions');
+
+        const chatPayload = {
+          model: row.scripting_model,
+          temperature: 0.7,
+          messages: [
+            {
+              role: 'system',
+              content: 'You are Vidoo Brainstorming AI, a helpful, creative assistant assisting the user with brainstorming, script ideas, concepts, and general software/creative discussions. Be direct, concise, and professional.',
+            },
+            ...history.map((m: any) => ({ role: m.role, content: m.content })),
+          ],
+        };
+
+        const upstream = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${key}`,
+          },
+          body: JSON.stringify(chatPayload),
+          signal: AbortSignal.timeout(180000),
+        });
+
+        if (!upstream.ok) {
+          throw new Error(`OmniRoute chat error (HTTP ${upstream.status}).`);
+        }
+        const bodyJson: any = await upstream.json();
+        const assistantReply = bodyJson?.choices?.[0]?.message?.content || 'Maaf, tidak ada balasan.';
+        const assistantMsgId = crypto.randomUUID();
+        await db`INSERT INTO chat_messages (id, task_id, role, content) VALUES (${assistantMsgId}, ${taskId}, 'assistant', ${assistantReply})`;
+
+        response = json({ reply: assistantReply });
       } else if (url.pathname === '/runs' && request.method === 'GET') {
         response = json(
           await db`SELECT id, brief, style, episode_count, status, created_at FROM runs ORDER BY created_at DESC LIMIT 50`,
@@ -613,6 +740,14 @@ Bun.serve({
         void planRun(id, brief, selectedStyles, count);
         response = json({ id, taskId, status: 'planning' }, 202);
       } else if (
+        /^\/runs\/[a-f0-9-]+\/stop$/.test(url.pathname) &&
+        request.method === 'POST'
+      ) {
+        const id = url.pathname.split('/')[2];
+        await db`UPDATE runs SET status = 'failed', error_message = 'Proses dihentikan oleh pengguna.' WHERE id = ${id} AND status = 'planning'`;
+        await db`UPDATE actions SET status = 'denied', error_message = 'Dihentikan.' WHERE run_id = ${id} AND status = 'running'`;
+        response = json({ ok: true });
+      } else if (
         /^\/runs\/[a-f0-9-]+$/.test(url.pathname) &&
         request.method === 'GET'
       ) {
@@ -628,11 +763,11 @@ Bun.serve({
         const input = await body(request);
         if (!['allow', 'deny'].includes(input?.decision))
           return json({ error: 'Pilih allow atau deny.' }, 400);
-        const next = input.decision === 'allow' ? 'running' : 'denied';
-        await db`UPDATE actions SET status = ${next}, error_message = NULL WHERE id = ${id} AND status IN ('pending', 'failed')`;
+        const next = input.decision === 'allow' ? 'allowed' : 'denied';
+        await db`UPDATE actions SET status = ${next}, error_message = NULL WHERE id = ${id} AND status IN ('pending', 'failed', 'allowed')`;
         const [action] = await db`SELECT * FROM actions WHERE id = ${id}`;
         if (!action) return json({ error: 'Aksi tidak ditemukan.' }, 404);
-        if (action.status === 'running') void executeAction(id);
+        if (action.status === 'allowed') void executeAction(id);
         response = json({ ok: true, status: action.status });
       } else if (
         /^\/assets\/[a-f0-9-]+\.png$/.test(url.pathname) &&

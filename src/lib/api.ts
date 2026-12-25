@@ -70,9 +70,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
       ...init,
       headers: { 'content-type': 'application/json', ...init?.headers },
     });
-  } catch {
+  } catch (error) {
     throw new Error(
-      'Backend Vidoo belum aktif. Jalankan Bun backend dan MySQL vidoo.',
+      `Backend Vidoo belum aktif (${error instanceof Error ? error.message : 'koneksi ditolak'}). Jalankan 'npm run backend' dan pastikan MySQL berjalan.`,
     );
   }
   const data = await response.json().catch(() => ({}));

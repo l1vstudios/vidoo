@@ -88,4 +88,12 @@ CREATE TABLE IF NOT EXISTS actions (
   INDEX (run_id, status),
   CONSTRAINT fk_action_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
 );
-INSERT IGNORE INTO settings (id) VALUES (1);
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id CHAR(36) PRIMARY KEY,
+  task_id CHAR(36) NOT NULL,
+  role VARCHAR(20) NOT NULL,
+  content TEXT NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX (task_id),
+  CONSTRAINT fk_chat_task FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);

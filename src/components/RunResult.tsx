@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Copy, Check, X, LoaderCircle } from 'lucide-react';
+import { Copy, Check, X, LoaderCircle, Download, Eye, Square } from 'lucide-react';
 import { api, imageUrl, RunRow, ActionRow } from '../lib/api';
 
 interface Props {
@@ -11,6 +11,20 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
   const [busy, setBusy] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [message, setMessage] = useState('');
+  const [modalPrompt, setModalPrompt] = useState<{ title: string; text: string } | null>(null);
+  const [stopping, setStopping] = useState(false);
+
+  async function handleStop() {
+    setStopping(true);
+    try {
+      await api(`/runs/${run.id}/stop`, { method: 'POST' });
+      onRefresh();
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'Gagal menghentikan proses.');
+    } finally {
+      setStopping(false);
+    }
+  }
   const visualPoints =
     run.visual_bible
       ?.split(/[.;]\s+/)
@@ -37,7 +51,7 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
     }
   }
 
-  async function copy(value: string, id: string) {
+  async function copyPrompt(value: string, id: string) {
     try {
       await navigator.clipboard.writeText(value);
       setCopied(id);
@@ -47,10 +61,32 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
     }
   }
 
+  async function handleDownloadImage(url: string, defaultFolder: string, defaultFilename: string) {
+    const apiBridge = (window as any).electronAPI;
+    if (apiBridge && apiBridge.downloadImage) {
+      const folderName = window.prompt('Masukkan nama folder di Downloads:', defaultFolder) || defaultFolder;
+      const res = await apiBridge.downloadImage(url, folderName, defaultFilename);
+      if (res.ok) {
+        setMessage(`Berhasil disimpan ke: ${res.filePath}`);
+        setTimeout(() => setMessage(''), 3000);
+      } else if (!res.canceled) {
+        setMessage(`Gagal menyimpan: ${res.error}`);
+      }
+    } else {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = defaultFilename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+  }
+
   function controls(
     action: ActionRow | undefined,
     prompt: string,
     label: string,
+    episodeNumber?: number,
   ) {
     if (!action) return null;
     return (
@@ -82,27 +118,63 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
           <LoaderCircle size={13} className="animate-spin" />
         )}
         {(action.status === 'done' || action.status === 'allowed') && (
-          <button
-            onClick={() => copy(prompt, action.id)}
-            className="px-2 py-1 rounded-md border border-[#E5E7EB] text-[10px] flex items-center gap-1"
-          >
-            <Copy size={11} />
-            {copied === action.id ? 'Copied' : 'Copy prompt'}
-          </button>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              onClick={() => copyPrompt(prompt, action.id)}
+              className="px-2 py-1 rounded-md border border-[#E5E7EB] text-[10px] flex items-center gap-1"
+            >
+              <Copy size={11} />
+              {copied === action.id ? 'Copied' : 'Copy prompt'}
+            </button>
+            <button
+              onClick={() => setModalPrompt({ title: `${label} (${action.status})`, text: prompt })}
+              className="px-2 py-1 rounded-md border border-[#E5E7EB] text-[10px] flex items-center gap-1 bg-white hover:bg-[#F9F9F8]"
+            >
+              <Eye size={11} />
+              Lihat prompt
+            </button>
+            {action.kind === 'master_image' && run.characters.find(c => c.id === action.target_id)?.image_path && (() => {
+              const char = run.characters.find(c => c.id === action.target_id)!;
+              const imgUrl = imageUrl(char.image_path!);
+              const defaultName = `CHAR_${char.name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_01.png`;
+              return (
+                <button
+                  onClick={() => handleDownloadImage(imgUrl, 'VidooMasterKarakter', defaultName)}
+                  className="px-2 py-1 rounded-md bg-[#171717] text-white text-[10px] flex items-center gap-1 cursor-pointer"
+                >
+                  <Download size={11} />
+                  Unduh Gambar
+                </button>
+              );
+            })()}
+            {action.kind === 'storyboard_image' && (() => {
+              const shotObj = run.episodes.flatMap(e => e.shots).find(s => s.id === action.target_id);
+              if (!shotObj || !shotObj.image_path) return null;
+              return null; // Download button moved below image in left column
+            })()}
+          </div>
         )}
         {action.status === 'failed' && (
-          <span className="text-[10px] text-red-600">
-            {action.error_message}
-          </span>
+          <div className="flex items-center gap-1.5 flex-wrap w-full mt-1">
+            <span className="text-[10px] text-red-600 block w-full">
+              {action.error_message || 'Gagal generate.'}
+            </span>
+            <button
+              onClick={() => copyPrompt(prompt, action.id)}
+              className="px-2 py-1 rounded-md border border-[#E5E7EB] text-[10px] flex items-center gap-1 bg-white"
+            >
+              <Copy size={11} />
+              {copied === action.id ? 'Copied' : 'Copy prompt manual'}
+            </button>
+            <button
+              onClick={() => setModalPrompt({ title: `${label} (Manual Prompt)`, text: prompt })}
+              className="px-2 py-1 rounded-md border border-[#E5E7EB] text-[10px] flex items-center gap-1 bg-white"
+            >
+              <Eye size={11} />
+              Lihat prompt
+            </button>
+          </div>
         )}
-        <details className="w-full text-[10px] text-[#4B5563]">
-          <summary className="cursor-pointer">
-            Lihat prompt sebelum menyetujui
-          </summary>
-          <pre className="mt-1 p-2 bg-[#F9F9F8] rounded-lg whitespace-pre-wrap break-words select-text max-h-64 overflow-auto">
-            {prompt}
-          </pre>
-        </details>
       </div>
     );
   }
@@ -167,9 +239,19 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
           Lensa: {run.style.split(',').join(' · ')}
         </p>
         {run.status === 'planning' && (
-          <div className="flex items-center gap-2 text-[#6B7280]">
-            <LoaderCircle size={14} className="animate-spin" />
-            Membuat master karakter dan 7 shot per episode.
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-[#6B7280]">
+              <LoaderCircle size={14} className="animate-spin" />
+              Membuat master karakter dan 7 shot per episode.
+            </div>
+            <button
+              onClick={handleStop}
+              disabled={stopping}
+              className="px-3 py-1 rounded-lg bg-red-600 text-white text-xs flex items-center gap-1.5 hover:bg-red-700 transition-colors"
+            >
+              <Square size={13} fill="currentColor" />
+              {stopping ? 'Menghentikan...' : 'Stop Generate'}
+            </button>
           </div>
         )}
         {run.error_message && (
@@ -271,11 +353,33 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
                         </ol>
                       </details>
                       {shot.image_path && (
-                        <img
-                          src={imageUrl(shot.image_path)}
-                          alt={`Storyboard shot ${shot.number}`}
-                          className="w-28 h-40 object-cover rounded-lg"
-                        />
+                        <div className="space-y-2">
+                          <img
+                            src={imageUrl(shot.image_path)}
+                            alt={`Storyboard shot ${shot.number}`}
+                            className="w-28 h-40 object-cover rounded-lg"
+                          />
+                          <div>
+                            {(() => {
+                              const sbAction = findAction(shot.id, 'storyboard_image');
+                              if (!sbAction || sbAction.status !== 'done') return null;
+                              return (
+                                <button
+                                  onClick={() => {
+                                    const epNum = String(episode.number).padStart(2, '0');
+                                    const shotNum = String(shot.number).padStart(2, '0');
+                                    const defaultName = `STORYBOARD_EP${epNum}_C${shotNum}_01.png`;
+                                    handleDownloadImage(imageUrl(shot.image_path!), `VidooStoryboard_Ep${episode.number}`, defaultName);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#171717] text-white text-[10px] cursor-pointer"
+                                >
+                                  <Download size={11} />
+                                  Unduh Gambar
+                                </button>
+                              );
+                            })()}
+                          </div>
+                        </div>
                       )}
                     </td>
                     <td className="p-3 space-y-3">
@@ -297,6 +401,43 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
           </div>
         </div>
       ))}
+      {modalPrompt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white rounded-2xl max-w-xl w-full p-6 space-y-4 shadow-xl border border-[#E5E7EB]">
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold text-sm">{modalPrompt.title}</h3>
+              <button
+                onClick={() => setModalPrompt(null)}
+                className="p-1 rounded-md text-[#6B7280] hover:bg-[#F3F4F6]"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <pre className="p-3 bg-[#F9F9F8] rounded-xl text-xs whitespace-pre-wrap break-words max-h-96 overflow-auto border border-[#E5E7EB] select-text">
+              {modalPrompt.text}
+            </pre>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => {
+                  navigator.clipboard.writeText(modalPrompt.text);
+                  setMessage('Prompt disalin ke clipboard.');
+                  setTimeout(() => setMessage(''), 1500);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-[#171717] text-white text-xs flex items-center gap-1.5"
+              >
+                <Copy size={13} />
+                Salin Prompt
+              </button>
+              <button
+                onClick={() => setModalPrompt(null)}
+                className="px-3 py-1.5 rounded-lg border border-[#E5E7EB] text-xs"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };
