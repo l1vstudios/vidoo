@@ -204,7 +204,50 @@ export function sanitizeAndPadEpisode(value:any, characterNames:string[]=[]):{ti
   return {title:required(value.title,'title'),summary:required(value.summary,'summary'),shots};
 }
 const describeVoice=(c:CharacterDraft)=>c.voiceProfile?voiceKeys.map(k=>`${k}: ${c.voiceProfile![k]}`).join('; '):`language: Indonesian; accent: standar; vocalAge: dewasa muda; register: natural; timbre: jernih; resonance: dada; articulation: jelas; baselinePace: sedang`;
-export function masterPrompt(c:CharacterDraft, visualBible:string):string { return `MASTER REFERENCES:\n${ref(charId(c))}\n\nMASTER CHARACTER. ${c.name}: ${c.description}. ${visualBible}. One person, consistent face, wardrobe and proportions; full body and facial detail. No text or duplicate person.`; }
+export function masterPrompt(c:CharacterDraft, _visualBible:string):string {
+  return `MASTER REFERENCES:
+${ref(charId(c))}
+
+CHARACTER_MASTER_FIVE_VIEW_LOCK_V1
+
+CHARACTER IDENTITY:
+${c.name}: ${c.description}
+Use the supplied description as the canonical identity and wardrobe specification. Treat any scene, lighting, action or handheld prop mentioned in it as context only, not part of this portrait. Do not invent contradictory physical traits or change approved details.
+
+WARDROBE LOCK:
+Preserve identical clothing cut, colors, materials, fit, wear patterns, footwear, and worn identity accessories such as glasses or hijab across all views. Preserve side-specific details; never mirror them.
+
+SHEET LAYOUT:
+One 16:9 horizontal reference sheet, exactly five distinct panels in a single row. Make facial close-ups large and readable. Full-body views must show the entire person from head to shoes, uncropped.
+
+ONE PERSON — FIVE VIEWS:
+Panel 01: Front-facing facial close-up, looking directly at camera.
+Panel 02: Three-quarter facial close-up, clearly showing facial geometry and hair or headwear.
+Panel 03: Full-body front view, standing naturally.
+Panel 04: Full-body LEFT profile, showing the character's actual left side.
+Panel 05: Full-body RIGHT profile, showing the character's actual right side.
+
+IDENTITY LOCK:
+All five panels show the exact same individual. Preserve face geometry, eyes, nose, lips, jawline, ears, complexion, age, hairline, hairstyle or headwear, height, body proportions, wardrobe and accessories. No redesign or beautification between views.
+
+POSE & EXPRESSION:
+Neutral standing posture, relaxed arms, natural composed expression, closed mouth. Preserve characteristic facial features without exaggerated acting.
+
+LIGHTING & BACKGROUND:
+Uniform neutral light-gray studio background. Soft neutral-white studio lighting, consistent exposure, white balance, skin tone, fabric colors and shadow softness across all panels. No scene lighting, environmental palette, dramatic rim lighting or cinematic color grading.
+
+PROP SEPARATION:
+Exclude handheld and scene-interaction props; establish those through independent Master Prop references. Retain canonical worn identity accessories and essential wearable or mobility aids.
+
+VISUAL QUALITY:
+Photorealistic live-action human character, natural skin texture, realistic anatomy, detailed hair and fabric, sharp facial detail.
+
+MASTER STATUS:
+Once generated and approved, this sheet establishes the canonical visual identity of ${ref(charId(c))}. Preserve this identity and wardrobe in subsequent storyboard and video generations regardless of pose, expression, camera angle, location or lighting.
+
+NEGATIVE CONSTRAINTS:
+No different individuals, identity drift, age changes, wardrobe changes, mirrored details, extra limbs, cropped feet, additional characters, handheld props, environmental backgrounds, text, labels, logos or watermarks.`;
+}
 const stamp=(ms:number)=> (ms/1000).toFixed(3).replace(/0+$/,'').replace(/\.$/,'');
 const placeholder=/@CHAR_LISTENER_01|Action development & blocking\.|Active speaker performance & primary dramatic beat\.|Dialogue continuation & listener reaction\.|Final action & validated end state\.|Inherit previous validated END_STATE|The final physical and emotional state resulting from this shot|Engaging dialogue event/i;
 const modes: CoverageMode[] = ['SINGLE_CONTINUOUS_SHOT','MULTI_COVERAGE','CROSS_SHOT_COVERAGE'];
@@ -419,5 +462,5 @@ export function compileStoryboardPromptFromPlan(p:ShotPlan,visualBible:string):s
   assertPlan(p);
   return `TEMPORAL CINEMATIC STORYBOARD\nMASTER REFERENCES:\n${p.characterRefs.join('\n')}\n${ref(p.locationRef)}\n${ref(p.propRef)}\nFORMAT: One 16:9 landscape contact sheet, exactly five chronological vertical 9:16 panels.\nVISUAL BIBLE: ${visualBible}\nSTART STATE: ${p.startState}\n${lightingLock(p)}\nCAMERA GUIDANCE: ${p.cameraPlan}\n${panelText(p)}\nEND STATE: ${p.endState}\nAnnotations outside cinematic areas: panel number, time, camera, action and dialogue IDs. Preserve physical world and identities. No text or borders inside cinematic areas.`;
 }
-export function bibleInstruction(brief:string,selected:string[]):string {return `You are Vidoo SuperDirector. Brief: ${brief}. Lenses: ${styleInstructions(selected)}. Return JSON only: {"visualBible":"visual continuity, palette, lighting","characters":[{"name":"unique name","description":"face, body, wardrobe","voiceProfile":{"language":"Indonesian","accent":"specific","vocalAge":"specific","register":"specific","timbre":"specific","resonance":"specific","articulation":"specific","baselinePace":"specific"}}]}. 1–8 characters. Voice profiles are permanent, not emotional delivery.`;}
+export function bibleInstruction(brief:string,selected:string[]):string {return `You are Vidoo SuperDirector. Brief: ${brief}. Lenses: ${styleInstructions(selected)}. Return JSON only: {"visualBible":"visual continuity, palette, lighting","characters":[{"name":"unique name","description":"face, body, wardrobe","voiceProfile":{"language":"Indonesian","accent":"specific","vocalAge":"specific","register":"specific","timbre":"specific","resonance":"specific","articulation":"specific","baselinePace":"specific"}}]}. 1–8 characters. Character descriptions must be scene-independent: specify age, facial geometry, complexion, hair or headwear, body proportions, exact wardrobe, footwear, wear patterns and worn identity accessories. Do not include scene lighting, palette transitions, locations, acting instructions or handheld props in character descriptions; keep scene visual direction in visualBible. Voice profiles are permanent, not emotional delivery.`;}
 export function episodeInstruction(brief:string,selected:string[],bible:{visualBible:string;characters:CharacterDraft[]},episode:number,total:number,previousSummary:string):string {return `You are Vidoo SuperDirector. Brief: ${brief}. Lenses: ${styleInstructions(selected)}. Episode ${episode}/${total}. Previous: ${previousSummary||'none'}. Bible: ${JSON.stringify(bible)}. Return JSON only with title, summary, shots. Exactly seven shots, durations 9,9,9,9,8,8,8. Each shot has storyChange, storyboard (physical blocking), action, camera (actual cinematic description, never a coverageMode enum; specific motivated coverage, OTS shoulder and focus when used, explicit cuts or continuous movement), startState, endState, dialogueTurns (array of {speaker,addressee,line,delivery,vocalEventType}), beats (one {action} per second, visual only), panels (five {panelIndex,startTime,endTime,description}). Panel boundaries: 9s: 0,1.8,3.6,5.4,7.2,9; 8s: 0,1.6,3.2,4.8,6.4,8. Each description must specify actor marks, expression, eyeline, action and prop condition. Include worldState (flat object of stable keys and string values for each actor position, posture, facing, eyeline, expression, leftHand, rightHand, held props and prop location/condition). Every actionEvents entry must include stateAfter (object containing only changed worldState keys, or {} for no persistent change). Track all props throughout. State updates take effect at action end. Avoid concurrent writes to the same key. Include activeCharacters (registered visible character names only; never put AUDIENCE or OFFSCREEN labels here; offscreen speakers must still be registered), coverageMode (SINGLE_CONTINUOUS_SHOT or MULTI_COVERAGE or CROSS_SHOT_COVERAGE), actionEvents (unique {id,startMs,endMs,description} in integer milliseconds), and panel camera and finalState fields. For structured panels provide worldStateAfter (flat snapshot of the same tracked keys at panel end), omit free-text finalState. For continuing actions, provide panelProgress keyed by panel number (1–5) when concrete physical progression is known. The compiler derives missing progression from the original action and its time window without inventing choreography. Keep all speech and singing exclusively in dialogueTurns; physical actionEvents describe only non-vocal movements and instrumental playing. Singing budget uses approximately two syllables per beat at 100 BPM plus 300ms ending and punctuation pauses; shorten generated lyrics if needed. Include lightingState (a concise scene lighting description covering source positions, direction, intensity, color temperature, exposure, shadows and time of day). Copy lightingState unchanged for continuous shots; only establish a different setup for an explicit new scene or time transition. Camera angle changes must never imply relighting. Include continuity: CONTINUOUS or NEW_SCENE; for continuous shots copy previous final worldState exactly, with new physical changes represented as actions. Never use generic startState or endState. Use one camera plan: continuous coverage has physically achievable movement only; multi coverage has explicit motivated cut times. Do not repeat completed actions in panel descriptions. Track prop ownership and hands. Keep ambience below speech. Preserve speaker mouth articulation during speech. All intent events must occur in actionEvents. Use English technical instructions and Indonesian spoken lines. Dialogue turns contain complete utterances, never per-second fragments. Prefer 3–5 short alternating turns in 9s conflict shots and 2–4 in 8s conflict shots if feasible. Aim for 70–85% speech occupancy in conversational conflict, not monologues; use short complete accusations and rebuttals. Never invent dialogue for intentional silence. Plan concise accusations and rebuttals, not two long monologues. Budget 150ms opening, 250ms ending, 120ms between turns, at least max(words*60000/175, vowel groups*145) plus punctuation pauses per turn; no fixed quota. Silent shots use an empty dialogueTurns array. Use exact registered names, or AUDIENCE: description / OFFSCREEN: description for addressee. Contextual delivery, not keyword rotation. Preserve previous end state in the next continuous shot; explicitly describe physical consequences. No generic placeholders, no background music, artificial SFX or rendering. First shot has concrete opening state. End episode with consequence or cliffhanger.`;}
