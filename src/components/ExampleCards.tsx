@@ -29,7 +29,7 @@ export const ExampleCards: React.FC<ExampleCardsProps> = ({
             <div
               key={card.id}
               onClick={() => onSelectPrompt(card.prompt)}
-              className="group rounded-2xl border border-[#ECECEC] bg-white overflow-hidden transition-all duration-200 hover:border-[#D4D4D4] hover:-translate-y-0.5 cursor-pointer shadow-2xs"
+              className="group rounded-[5px] border border-[#ECECEC] bg-white overflow-hidden transition-all duration-200 hover:border-[#D4D4D4] hover:-translate-y-0.5 cursor-pointer shadow-2xs"
             >
               <div className="aspect-video w-full bg-[#F4F4F3] relative overflow-hidden flex items-center justify-center">
                 {!hasError ? (

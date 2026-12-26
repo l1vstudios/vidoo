@@ -13,8 +13,11 @@ import {
   Code2,
   Edit2,
   Activity,
+  Film,
+  CalendarDays,
 } from 'lucide-react';
 import { TaskItem, ProjectItem } from '../types';
+import { VidooEyes } from './VidooEyes';
 
 interface SidebarProps {
   collapsed: boolean;
@@ -66,7 +69,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const navItems = [
     { id: 'task', label: 'Task', icon: PlusCircle },
-    { id: 'flow-monitor', label: 'Flow Job Monitor', icon: Activity },
+    { id: 'flow-monitor', label: 'Vidoo Job', icon: Activity },
+    { id: 'scheduler', label: 'Vidoo Scheduler', icon: CalendarDays },
     { id: 'channels', label: 'Api Key', icon: Key },
     { id: 'vidoo-api', label: 'Vidoo Api', icon: Code2 },
     { id: 'pricing', label: 'Pricing', icon: LayoutGrid },
@@ -83,9 +87,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="h-14 px-3 flex items-center justify-between border-b border-[#ECECEC]/60">
         {!collapsed ? (
           <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-lg bg-[#171717] text-white flex items-center justify-center font-bold text-sm tracking-wider">
-              V
-            </div>
+            <VidooEyes compact />
             <span className="font-semibold text-[#171717] text-base tracking-tight">
               Vidoo
             </span>
@@ -111,18 +113,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               key={item.id}
               onClick={() => onSelectNav(item.id)}
-              className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm font-medium ${
+              className={`group/nav-item relative w-full flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm font-medium ${
                 isActive
                   ? 'bg-[#EAEAE8] text-[#171717]'
                   : 'text-[#6B7280] hover:bg-[#EAEAE8]/60 hover:text-[#171717]'
               } ${collapsed ? 'justify-center px-0' : ''}`}
-              title={collapsed ? item.label : undefined}
+              aria-label={collapsed ? item.label : undefined}
             >
               <Icon
                 size={18}
                 className={isActive ? 'text-[#171717]' : 'text-[#6B7280]'}
               />
               {!collapsed && <span className="truncate">{item.label}</span>}
+              {collapsed && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none invisible absolute top-1/2 left-full z-[60] ml-3 -translate-y-1/2 whitespace-nowrap rounded-[5px] bg-[#171717] px-2.5 py-1.5 text-xs font-medium text-white opacity-0 shadow-md transition-opacity group-hover/nav-item:visible group-hover/nav-item:opacity-100 group-focus-visible/nav-item:visible group-focus-visible/nav-item:opacity-100"
+                >
+                  {item.label}
+                </span>
+              )}
             </button>
           );
         })}
@@ -167,6 +177,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     title={collapsed ? task.title : undefined}
                   >
                     <div className="flex items-center gap-2.5 overflow-hidden">
+                      {!collapsed && <Film size={14} aria-hidden="true" className="shrink-0 text-[#6B7280]" />}
                       <span className="truncate">{task.title}</span>
                     </div>
 
@@ -230,20 +241,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Footer: User Profile */}
       <div className="p-3 border-t border-[#ECECEC] bg-[#F9F9F8] shrink-0">
         <div
-          className={`flex items-center p-2 rounded-xl hover:bg-[#EAEAE8] cursor-pointer ${collapsed ? 'justify-center p-1.5' : 'justify-between'}`}
+          className={`flex items-center rounded-xl hover:bg-[#EAEAE8] cursor-pointer ${collapsed ? 'justify-center py-1.5' : 'justify-between p-2'}`}
         >
-          <div className="flex items-center gap-2.5 overflow-hidden">
-            <div className="w-6.2 h-6.2 rounded-full bg-[#E5E7EB] text-[#374151] flex items-center justify-center font-bold text-xs shrink-0">
+          <div className={`flex items-center gap-2.5 ${collapsed ? 'shrink-0' : 'min-w-0 overflow-hidden'}`}>
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#E5E7EB] text-base font-bold text-[#374151]">
               B
             </div>
             {!collapsed && (
               <div className="overflow-hidden">
-                <p className="text-xs font-semibold text-[#171717] truncate">
-                  BrainSoft
-                </p>
-                <p className="text-[10px] text-[#6B7280] truncate">
-                  Pro Workspace
-                </p>
+                <div className="flex items-center gap-1.5">
+                  <p className="truncate text-xs font-semibold text-[#171717]">BrainSoft</p>
+                  <span className="shrink-0 rounded-full border border-[#B89652] bg-[#191611] px-1.5 py-0.5 text-[9px] leading-none font-bold tracking-wide text-[#F6DA95]">
+                    ULTRA
+                  </span>
+                </div>
               </div>
             )}
           </div>

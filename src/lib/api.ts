@@ -5,6 +5,7 @@ export interface ActionRow {
   target_id: string;
   kind: string;
   status: string;
+  generation_progress?: number;
   error_message: string | null;
 }
 export interface CharacterRow {
@@ -74,6 +75,7 @@ export interface RunRow {
   imageEngine?: string;
   autoImages?: boolean;
   imageJobCount?: number;
+  taskTitle?: string;
   recovery?: {
     episode_number:number; shot_number:number; stage:string; attempt:number; provider_retries:number;
     root_cause:string|null; strategy:string|null;

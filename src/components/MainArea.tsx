@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import {
   Box,
   ChevronDown,
@@ -6,12 +6,16 @@ import {
   ArrowDown,
   ArrowUp,
   Sparkles,
+  Gem,
   Bot,
+  PanelRight,
 } from 'lucide-react';
 import { ModelItem } from '../types';
 import { exampleCardsData } from '../data/mockData';
 import { ExampleCards } from './ExampleCards';
 import { RunResult } from './RunResult';
+import { VidooEyes } from './VidooEyes';
+import { FlowJobsSidebar, PendingJobBadge, pendingRows } from './FlowJobsSidebar';
 import { api, RunRow } from '../lib/api';
 
 interface MainAreaProps {
@@ -39,6 +43,65 @@ const directorStyles = [
   ['visual-ritual', 'Visual Ritual'],
 ];
 
+const storyboardColumnClass = 'mx-auto w-full max-w-6xl px-6';
+const promptPlaceholder = 'Ask Vidoo to generate video';
+const storyboardSuggestions = [
+  'Buat storyboard tentang rahasia di balik sebuah surat.',
+  'Buat adegan pembuka misteri di stasiun saat hujan.',
+  'Buat microdrama tentang dua sahabat yang bertemu kembali.',
+];
+const chatSuggestions = [
+  'Bantu saya cari ide konflik untuk microdrama.',
+  'Beri saya ide pembuka untuk cerita misteri.',
+];
+
+function IdlePromptSuggestion({ chat }: { chat: boolean }) {
+  const [text, setText] = useState(promptPlaceholder);
+
+  useEffect(() => {
+    const suggestions = chat ? chatSuggestions : storyboardSuggestions;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let timer: ReturnType<typeof setTimeout>;
+    let index = 0;
+    let length = 0;
+
+    const typeNext = () => {
+      const suggestion = suggestions[index];
+      setText(suggestion.slice(0, ++length));
+      if (length < suggestion.length) {
+        timer = setTimeout(typeNext, 45);
+      } else {
+        index = (index + 1) % suggestions.length;
+        length = 0;
+        timer = setTimeout(typeNext, 2600);
+      }
+    };
+    const start = () => {
+      clearTimeout(timer);
+      if (reducedMotion.matches) {
+        setText(suggestions[0]);
+      } else {
+        setText(promptPlaceholder);
+        index = 0;
+        length = 0;
+        timer = setTimeout(typeNext, 1200);
+      }
+    };
+    start();
+    reducedMotion.addEventListener('change', start);
+    return () => {
+      clearTimeout(timer);
+      reducedMotion.removeEventListener('change', start);
+    };
+  }, [chat]);
+
+  return (
+    <span aria-hidden="true" className="pointer-events-none absolute inset-x-1.5 top-1 max-h-full overflow-hidden text-sm text-[#9CA3AF]">
+      {text}
+    </span>
+  );
+}
+
 export const VidooLogo: React.FC<{ className?: string }> = ({
   className = 'h-20 sm:h-24 md:h-28 w-auto mx-auto',
 }) => {
@@ -56,17 +119,7 @@ export const VidooLogo: React.FC<{ className?: string }> = ({
       >
         Vid<span className="relative inline-block text-transparent">oo</span>
       </span>
-      {/* Cartoon Eyes Overlay inside the 'oo' */}
-      <div className="absolute right-[0.42em] bottom-[0.25em] flex items-center gap-1.5 sm:gap-2 pointer-events-none">
-        {/* First Eye */}
-        <div className="w-5 h-5 sm:w-6 sm:h-6 md:w-7 md:h-7 bg-white rounded-full border-2 border-[#171717] flex items-center justify-center shadow-xs overflow-hidden">
-          <div className="w-2 h-2 sm:w-2.5 sm:h-2.5 md:w-3 md:h-3 bg-[#171717] rounded-full translate-x-0.5 -translate-y-0.5" />
-        </div>
-        {/* Second Eye */}
-        <div className="w-5 h-5 sm:w-6 sm:h-6 md:w-7 md:h-7 bg-white rounded-full border-2 border-[#171717] flex items-center justify-center shadow-xs overflow-hidden">
-          <div className="w-2 h-2 sm:w-2.5 sm:h-2.5 md:w-3 md:h-3 bg-[#171717] rounded-full translate-x-0.5 -translate-y-0.5" />
-        </div>
-      </div>
+      <VidooEyes />
     </div>
   );
 };
@@ -79,6 +132,7 @@ export const MainArea: React.FC<MainAreaProps> = ({
   workspaceId,
 }) => {
   const [promptText, setPromptText] = useState('');
+  const [promptFocused, setPromptFocused] = useState(false);
   const [selectedModel, setSelectedModel] = useState('Storyboard');
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [isSkillDropdownOpen, setIsSkillDropdownOpen] = useState(false);
@@ -87,8 +141,14 @@ export const MainArea: React.FC<MainAreaProps> = ({
   const [run, setRun] = useState<RunRow | null>(null);
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
+  const [flowJobsOpen, setFlowJobsOpen] = useState(false);
+  const [canJumpDown, setCanJumpDown] = useState(false);
+  const showPromptSuggestion = !promptText && !promptFocused && !sending && (!activeRunId || !canJumpDown);
+  const pendingFlowJobs = pendingRows(run?.id === activeRunId ? run : null);
+  const pendingFlowCount = pendingFlowJobs.filter(job => job.status === 'PENDING').length;
+  const flowJobsButtonRef = useRef<HTMLButtonElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const resultScrollRef = useRef<HTMLDivElement>(null);
+  const resultScrollRef = useRef<HTMLElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
 
   const models: ModelItem[] = [
@@ -118,26 +178,76 @@ export const MainArea: React.FC<MainAreaProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const refresh = () => {
+  const refreshVersion = useRef(0);
+  const refresh = async () => {
+    const version = ++refreshVersion.current;
     if (!activeRunId) {
       setRun(null);
       return;
     }
-    api<RunRow>(`/runs/${activeRunId}`)
-      .then(setRun)
-      .catch((e) => setError(e.message));
+    try {
+      const next = await api<RunRow>(`/runs/${activeRunId}`);
+      if (version === refreshVersion.current) setRun(next);
+    } catch (error) {
+      if (version === refreshVersion.current) setError(error instanceof Error ? error.message : 'Gagal membaca storyboard.');
+    }
   };
 
   useEffect(() => {
     setRun(null);
     setError('');
-    refresh();
-    if (!activeRunId) return;
-    const timer = window.setInterval(refresh, 2500);
-    return () => window.clearInterval(timer);
+    let stopped = false;
+    let timer: number | undefined;
+    const poll = async () => {
+      await refresh();
+      if (!stopped && activeRunId) timer = window.setTimeout(poll, 1000);
+    };
+    void poll();
+    return () => {
+      stopped = true;
+      ++refreshVersion.current;
+      window.clearInterval(timer);
+    };
   }, [activeRunId]);
 
-  // Free scroll enabled: no auto-scrolling, no forced jumping, complete user control.
+  useLayoutEffect(() => {
+    const viewport = resultScrollRef.current;
+    if (!viewport) return;
+
+    const update = () => {
+      setCanJumpDown(viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 2);
+    };
+    const composer = composerRef.current;
+    const observer = new ResizeObserver(entries => {
+      if (
+        composer &&
+        entries.some(entry => entry.target === composer) &&
+        document.activeElement === textareaRef.current &&
+        getComputedStyle(composer).visibility === 'visible'
+      ) {
+        viewport.scrollTop = viewport.scrollHeight;
+      }
+      update();
+    });
+    observer.observe(viewport);
+    if (viewport.firstElementChild) observer.observe(viewport.firstElementChild);
+    if (composer) observer.observe(composer);
+    viewport.addEventListener('scroll', update, { passive: true });
+    update();
+    return () => {
+      observer.disconnect();
+      viewport.removeEventListener('scroll', update);
+    };
+  }, [activeRunId]);
+
+  const jumpToBottom = () => {
+    const viewport = resultScrollRef.current;
+    if (!viewport) return;
+    viewport.scrollTo({
+      top: viewport.scrollHeight,
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    });
+  };
 
   const handleSend = async () => {
     if (!promptText.trim() || sending) return;
@@ -181,20 +291,40 @@ export const MainArea: React.FC<MainAreaProps> = ({
   return (
     <main className="flex-1 h-screen bg-[#FFFFFF] flex flex-col relative overflow-hidden">
       {/* Top Bar */}
-      <div className="h-14 px-6 flex items-center justify-end border-b border-[#ECECEC]/60 bg-white z-10 shrink-0">
+      <div className="h-14 pl-3 pr-6 flex items-center gap-3 border-b border-[#ECECEC]/60 bg-white z-10 shrink-0">
+        <span className="mr-auto inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-[#B89652] bg-linear-to-br from-[#292217] via-[#191611] to-[#101010] px-3 py-1.5 text-xs shadow-sm">
+          <Gem size={14} aria-hidden="true" className="shrink-0 text-[#E9CD89]" />
+          <span className="font-medium text-[#F5E9CF]">Vidoo Credit</span>
+          <span aria-hidden="true" className="h-3 w-px bg-[#846B3C]" />
+          <span className="font-semibold text-[#F6DA95] tabular-nums">500.000</span>
+        </span>
         <button
           onClick={onOpenWorkspaceModal}
-          className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[#E5E7EB] text-[#374151] hover:bg-[#F9F9F8] hover:border-[#D1D5DB] text-xs font-medium transition-all shadow-2xs"
+          className="flex items-center gap-2 px-3 py-1.5 rounded-[5px] border border-[#E5E7EB] text-[#374151] hover:bg-[#F9F9F8] hover:border-[#D1D5DB] text-xs font-medium transition-all shadow-2xs"
           title="Open Workspace Settings"
         >
           <Box size={14} className="text-[#6B7280]" />
           <span>Workspace</span>
         </button>
+        <button
+          ref={flowJobsButtonRef}
+          type="button"
+          onClick={() => setFlowJobsOpen(open => !open)}
+          aria-expanded={flowJobsOpen}
+          aria-controls={flowJobsOpen ? 'flow-jobs-sidebar' : undefined}
+          className={`flex shrink-0 items-center gap-2 rounded-[5px] border px-3 py-1.5 text-xs font-medium ${flowJobsOpen ? 'border-[#171717] bg-[#171717] text-white' : 'border-[#E5E7EB] text-[#374151] hover:bg-[#F9F9F8]'}`}
+          title="Vidoo Job"
+        >
+          <PanelRight size={14} aria-hidden="true" />
+          <span>Vidoo Job</span>
+          <PendingJobBadge count={pendingFlowCount} />
+        </button>
       </div>
 
       {/* Center Content Area */}
       <main
-        className={`flex-1 min-h-0 mx-auto w-full flex flex-col justify-start [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden ${activeRunId ? 'max-w-none overflow-y-auto pt-0 pb-0' : 'max-w-4xl px-6 overflow-y-auto pt-8 md:pt-12 pb-12 space-y-6'}`}
+        ref={activeRunId ? resultScrollRef : undefined}
+        className={`mx-auto flex min-h-0 w-full flex-1 flex-col justify-start overflow-y-auto ${activeRunId ? '[scrollbar-width:thin]' : 'max-w-4xl space-y-6 px-6 pt-8 pb-12 [scrollbar-width:none] md:pt-12 [&::-webkit-scrollbar]:hidden'}`}
       >
         {/* Pill & Headline */}
         {!activeRunId && (
@@ -223,14 +353,9 @@ export const MainArea: React.FC<MainAreaProps> = ({
         )}
 
         {activeRunId ? (
-          <div
-            ref={resultScrollRef}
-            className="flex-1 min-h-0 overflow-y-auto pt-8 pb-8 [scrollbar-width:thin]"
-          >
-            <div className="max-w-6xl mx-auto px-6">
-              {run && <RunResult run={run} onRefresh={refresh} />}
-              {error && <p className="text-xs text-red-600">{error}</p>}
-            </div>
+          <div className={`${storyboardColumnClass} shrink-0 pt-8 pb-4`}>
+            {run && <RunResult run={run} onRefresh={refresh} />}
+            {error && <p className="text-xs text-red-600">{error}</p>}
           </div>
         ) : isChatMode ? (
           <div className="flex-1 min-h-0 overflow-y-auto pt-4 pb-4 space-y-4 px-2">
@@ -245,10 +370,10 @@ export const MainArea: React.FC<MainAreaProps> = ({
                   className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
                 >
                   <div
-                    className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm whitespace-pre-wrap ${
+                    className={`max-w-[85%] rounded-[5px] px-4 py-3 text-sm whitespace-pre-wrap ${
                       msg.role === 'user'
-                        ? 'bg-[#171717] text-white rounded-br-sm'
-                        : 'bg-[#F3F4F6] text-[#171717] rounded-bl-sm border border-[#E5E7EB]'
+                        ? 'bg-[#171717] text-white'
+                        : 'bg-[#F3F4F6] text-[#171717] border border-[#E5E7EB]'
                     }`}
                   >
                     {msg.content}
@@ -262,13 +387,20 @@ export const MainArea: React.FC<MainAreaProps> = ({
         ) : null}
 
         {/* PromptComposer */}
+        <div className={activeRunId ? `${storyboardColumnClass} mt-auto mb-5 shrink-0 ${canJumpDown ? 'invisible' : ''}` : 'w-full'}>
         <div
           ref={composerRef}
-          className={`w-full bg-white border border-[#E5E7EB] rounded-2xl shadow-sm p-3.5 focus-within:border-[#9CA3AF] focus-within:ring-2 focus-within:ring-[#F3F4F6] transition-all ${activeRunId ? 'shrink-0 mb-5 z-10 max-w-6xl mx-auto' : ''}`}
+          className={`w-full rounded-[5px] border border-[#E5E7EB] bg-white p-2.5 shadow-sm transition-[opacity,translate,border-color,box-shadow] duration-200 ease-out focus-within:border-[#9CA3AF] focus-within:ring-2 focus-within:ring-[#F3F4F6] motion-reduce:translate-y-0 motion-reduce:transition-none ${
+            activeRunId && canJumpDown ? 'translate-y-1.5 opacity-0' : 'translate-y-0 opacity-100'
+          }`}
         >
+          <div className="relative">
           <textarea
             ref={textareaRef}
             value={promptText}
+            aria-label="Prompt Vidoo"
+            onFocus={() => setPromptFocused(true)}
+            onBlur={() => setPromptFocused(false)}
             onChange={(e) => setPromptText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
@@ -276,13 +408,15 @@ export const MainArea: React.FC<MainAreaProps> = ({
                 handleSend();
               }
             }}
-            placeholder="Ask Vidoo to generate video"
-            className="w-full resize-none border-0 focus:outline-none text-[#171717] placeholder-[#9CA3AF] text-sm bg-transparent min-h-[52px] max-h-[150px] px-1.5 py-1"
+            placeholder={showPromptSuggestion ? undefined : promptPlaceholder}
+            className="block w-full min-h-12 max-h-24 field-sizing-content resize-none border-0 bg-transparent px-1.5 py-1 text-sm text-[#171717] placeholder-[#9CA3AF] focus:outline-none"
             rows={2}
           />
+          {showPromptSuggestion && <IdlePromptSuggestion chat={isChatMode} />}
+          </div>
 
           {/* Composer Footer Bar */}
-          <div className="flex items-center justify-between pt-2.5 border-t border-[#F3F4F6] mt-2">
+          <div className="mt-1.5 flex items-center justify-between border-t border-[#F3F4F6] pt-1.5">
             {/* Left Controls */}
             <div className="flex items-center gap-2 relative">
               <div className="relative group/tooltip">
@@ -428,6 +562,8 @@ export const MainArea: React.FC<MainAreaProps> = ({
           </div>
         </div>
 
+        </div>
+
         {/* Try an Example */}
         {!activeRunId && (
           <ExampleCards
@@ -436,7 +572,23 @@ export const MainArea: React.FC<MainAreaProps> = ({
           />
         )}
       </main>
-      {/* Free scroll enabled: jump to bottom button removed */}
+      {activeRunId && canJumpDown && (
+        <button
+          type="button"
+          onClick={jumpToBottom}
+          aria-label="Gulir ke paling bawah"
+          title="Gulir ke paling bawah"
+          className="absolute bottom-3 left-1/2 z-10 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border border-[#E5E7EB] bg-white text-[#374151] shadow-md hover:bg-[#F3F4F6]"
+        >
+          <ArrowDown size={16} aria-hidden="true" />
+        </button>
+      )}
+      {flowJobsOpen && (
+        <FlowJobsSidebar runId={activeRunId} pending={pendingFlowJobs} onClose={() => {
+          setFlowJobsOpen(false);
+          flowJobsButtonRef.current?.focus();
+        }} />
+      )}
     </main>
   );
 };

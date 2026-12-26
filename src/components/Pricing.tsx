@@ -13,12 +13,10 @@ export const Pricing: React.FC<PricingProps> = ({ onOpenWorkspaceModal }) => {
       period: 'per bulan',
       desc: 'Ideal untuk kreator pemula yang ingin mulai membuat storyboard video otomatis.',
       features: [
-        '1 Episode per run (7 shots)',
-        'Master Karakter AI dasar',
-        'Storyboard 5-panel temporal',
-        'Ekspor prompt OmniFlash',
-        'Unduh gambar resolusi standar',
-        'Dukungan komunitas',
+        '50.000 Kredit Bulanan',
+        'Ai Director Drama',
+        'Brainstorming Chat LLM tak terbatas',
+        'Kamera lanjutan & Mechanical Arm',
       ],
       highlight: false,
     },
@@ -28,12 +26,13 @@ export const Pricing: React.FC<PricingProps> = ({ onOpenWorkspaceModal }) => {
       period: 'per bulan',
       desc: 'Solusi profesional untuk microdrama dengan durasi lebih panjang dan kontrol penuh.',
       features: [
-        'Hingga 10 Episode per run',
-        'Master Karakter & Voice Lock',
-        'Storyboard resolusi tinggi',
-        'Multi-speaker dialogue & OTS',
-        'Unduh aset ke folder khusus',
-        'Prioritas generasi server',
+        '150.000 Kredit Bulanan',
+        'Presets Ligthing',
+        'Ai Director Drama',
+        'Pilihan Mesin Pembuat (Video,Scripting,Gambar)',
+        'Brainstorming Chat LLM tak terbatas',
+        'Kamera lanjutan & Mechanical Arm',
+        'Antrian Prioritas',
       ],
       highlight: true,
     },
@@ -43,8 +42,11 @@ export const Pricing: React.FC<PricingProps> = ({ onOpenWorkspaceModal }) => {
       period: 'per bulan',
       desc: 'Performa tak terbatas untuk studio produksi dan agensi kreator konten profesional.',
       features: [
-        'Episode & Run tanpa batas',
-        'Semua lensa SuperDirector (9+)',
+        '500.000 Kredit Bulanan',
+        'Presets Lighting',
+        'Ai Director Drama & Storytelling',
+        'TTS Frontier Model',
+        'Pilihan Mesin Pembuat (Video,Scripting,Gambar)',
         'Brainstorming Chat LLM tak terbatas',
         'Kamera lanjutan & Mechanical Arm',
         'Dedicated API endpoint & support',
@@ -69,12 +71,12 @@ export const Pricing: React.FC<PricingProps> = ({ onOpenWorkspaceModal }) => {
       <main className="flex-1 overflow-y-auto px-6 pt-8 pb-16 max-w-6xl mx-auto w-full space-y-8 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden flex flex-col items-center">
         <div className="space-y-2 text-center max-w-xl">
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F3F4F6] text-xs font-medium text-[#171717]">
-            <Sparkles size={13} className="text-[#F97316]" />
+            {/* <Sparkles size={13} className="text-[#F97316]" /> */}
             <span>Pilih Paket Vidoo Anda</span>
           </div>
-          <h2 className="text-2xl md:text-3xl font-bold tracking-tight text-[#171717]">
-            Harga Transparan untuk Kreator Sinematik
-          </h2>
+          {/* <h2 className="text-2xl md:text-3xl font-bold tracking-tight text-[#171717]">
+            Harga Bersaing
+          </h2> */}
           <p className="text-xs text-[#6B7280]">
             Tingkatkan produktivitas pembuatan storyboard microdrama dan prompt video Anda dengan fitur kelas profesional.
           </p>
@@ -97,7 +99,15 @@ export const Pricing: React.FC<PricingProps> = ({ onOpenWorkspaceModal }) => {
               )}
               <div className="space-y-4">
                 <div className="space-y-1">
-                  <h3 className="font-bold text-lg text-[#171717]">{plan.name}</h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-bold text-lg text-[#171717]">{plan.name}</h3>
+                    {plan.name === 'Ultra' && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#B89652] bg-[#191611] px-2 py-0.5 text-[10px] font-semibold text-[#F6DA95]">
+                        <Check size={11} aria-hidden="true" />
+                        Paket Aktif Saat Ini
+                      </span>
+                    )}
+                  </div>
                   <p className="text-xs text-[#6B7280]">{plan.desc}</p>
                 </div>
                 <div className="flex items-baseline gap-1">

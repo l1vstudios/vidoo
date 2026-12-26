@@ -1,20 +1,33 @@
-import React, { useState } from 'react';
-import { Copy, Check, X, LoaderCircle, Download, Eye, Square } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Copy, Check, X, LoaderCircle, Download, Eye, Square, Images } from 'lucide-react';
 import { api, imageUrl, RunRow, ActionRow } from '../lib/api';
+import { masterAssetName, storyboardAssetName, taskFolder } from '../lib/imageNaming';
+import { VidooEyes } from './VidooEyes';
 
 interface Props {
   run: RunRow;
-  onRefresh: () => void;
+  onRefresh: () => Promise<void>;
 }
 
 export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
   const [busy, setBusy] = useState<string | null>(null);
+  const [sendingImages, setSendingImages] = useState<Set<string>>(() => new Set());
   const [copied, setCopied] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [modalPrompt, setModalPrompt] = useState<{ title: string; text: string } | null>(null);
+  const [modalImage, setModalImage] = useState<{ title: string; url: string } | null>(null);
   const [stopping, setStopping] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [dispatchingImages, setDispatchingImages] = useState(false);
+
+  useEffect(() => {
+    if (!modalImage) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setModalImage(null);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [modalImage]);
 
   async function dispatchImages() {
     setDispatchingImages(true);
@@ -28,13 +41,19 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
   }
 
   async function dispatchImage(action:ActionRow) {
-    setBusy(action.id);
+    setSendingImages(previous => new Set(previous).add(action.id));
     setMessage('');
     try {
       await api(`/actions/${action.id}/dispatch-image`,{method:'POST'});
-      onRefresh();
+      await onRefresh();
     } catch(e) {setMessage(e instanceof Error?e.message:'Gagal mengirim job gambar.');}
-    finally {setBusy(null);}
+    finally {
+      setSendingImages(previous => {
+        const remaining = new Set(previous);
+        remaining.delete(action.id);
+        return remaining;
+      });
+    }
   }
 
   async function handleResume() {
@@ -98,8 +117,7 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
   async function handleDownloadImage(url: string, defaultFolder: string, defaultFilename: string) {
     const apiBridge = (window as any).electronAPI;
     if (apiBridge && apiBridge.downloadImage) {
-      const folderName = window.prompt('Masukkan nama folder di Downloads:', defaultFolder) || defaultFolder;
-      const res = await apiBridge.downloadImage(url, folderName, defaultFilename);
+      const res = await apiBridge.downloadImage(url, defaultFolder, defaultFilename);
       if (res.ok) {
         setMessage(`Berhasil disimpan ke: ${res.filePath}`);
         setTimeout(() => setMessage(''), 3000);
@@ -116,6 +134,20 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
     }
   }
 
+  function imageThumbnail(path: string, title: string, size: string) {
+    const url = imageUrl(path);
+    return (
+      <button
+        type="button"
+        onClick={() => setModalImage({ title, url })}
+        aria-label={`Lihat gambar ${title}`}
+        className="shrink-0 cursor-zoom-in focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#171717]"
+      >
+        <img src={url} alt={title} className={`${size} object-cover`} />
+      </button>
+    );
+  }
+
   function controls(
     action: ActionRow | undefined,
     prompt: string,
@@ -123,10 +155,13 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
     episodeNumber?: number,
   ) {
     if (!action) return null;
+    const waiting = sendingImages.has(action.id) || action.status === 'queued';
     return (
       <div className="flex items-center gap-1.5 flex-wrap">
         <span className="text-[10px] text-[#6B7280]">
-          {label}: {action.status === 'running' ? 'proses' : action.status}
+          {label}: {action.status === 'running'
+            ? `proses${action.generation_progress === undefined ? '' : ` · ${action.generation_progress}%`}`
+            : waiting ? 'antre' : action.status}
         </span>
         {action.status === 'running' && (
           <LoaderCircle size={13} className="animate-spin" />
@@ -146,10 +181,10 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
             <Eye size={11} />
             Lihat prompt
           </button>
-          {['master_image','storyboard_image'].includes(action.kind)&&['allowed','failed'].includes(action.status)&&
-            <button onClick={()=>dispatchImage(action)} disabled={busy===action.id}
+          {['master_image','storyboard_image'].includes(action.kind)&&(waiting || ['allowed','failed','done'].includes(action.status))&&
+            <button onClick={()=>dispatchImage(action)} disabled={waiting || busy===action.id}
               className="px-2 py-1 rounded-md bg-[#171717] text-white text-[10px] disabled:opacity-50">
-              {busy===action.id?'Mengirim…':action.status==='failed'?'Coba lagi via Flow Agent':'Kirim ke Flow Agent'}
+              {waiting?'Menunggu Job Selesai':action.status==='failed'?'Coba lagi via Flow Agent':action.status==='done'?'Generate Ulang':'Kirim ke Flow Agent'}
             </button>}
           {action.kind === 'master_image' && (() => {
             const targetChar = run.characters?.find(c => c.id === action.target_id);
@@ -159,8 +194,8 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
             if (!item || !item.image_path) return null;
             const imgUrl = imageUrl(item.image_path);
             const prefix = targetChar ? 'CHAR' : targetProp ? 'PROP' : 'LOC';
-            const defaultName = `${prefix}_${item.name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_01.png`;
-            const folder = targetChar ? 'VidooMasterKarakter' : targetProp ? 'VidooMasterProperti' : 'VidooMasterLokasi';
+            const defaultName = `${masterAssetName(prefix, item.name, item.image_prompt)}.png`;
+            const folder = taskFolder(run.taskTitle);
             return (
               <button
                 onClick={() => handleDownloadImage(imgUrl, folder, defaultName)}
@@ -183,14 +218,12 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
 
   return (
     <section className="w-full space-y-7 text-xs">
-      <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-sm bg-[#F3F4F6] px-4 py-3 text-sm text-[#171717] whitespace-pre-wrap">
+      <div className="ml-auto max-w-[85%] rounded-[5px] bg-[#F3F4F6] px-4 py-3 text-sm text-[#171717] whitespace-pre-wrap">
         {run.brief}
       </div>
       <div className="space-y-5 text-[#171717]">
         <div className="flex items-center gap-2.5 text-base font-medium">
-          <span className="w-7 h-7 rounded-lg bg-[#171717] text-white flex items-center justify-center font-bold text-sm">
-            V
-          </span>
+          <VidooEyes compact />
           <span>Vidoo</span>
         </div>
         <p className="text-base md:text-lg leading-relaxed">
@@ -199,7 +232,7 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
             : `Berikut storyboard ${run.episode_count} episode dengan master karakter dan prompt OmniFlash yang siap ditinjau.`}
         </p>
         <h2 className="text-xl md:text-2xl font-bold tracking-tight">
-          🎬 STORYBOARD VIDEO
+          STORYBOARD VIDEO
         </h2>
         {run.episodes[0] && (
           <div className="space-y-3 text-base leading-relaxed">
@@ -227,7 +260,7 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
           </h3>
         )}
       </div>
-      <div className="rounded-2xl border border-[#E5E7EB] bg-white p-4 space-y-3">
+      <div className="rounded-[5px] border border-[#E5E7EB] bg-white p-4 space-y-3">
         <div className="flex justify-between gap-3">
           <h2 className="font-semibold">
             SuperDirector · {run.episode_count} episode
@@ -240,7 +273,7 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
         <p className="text-[11px] text-[#6B7280]">
           Lensa: {run.style.split(',').join(' · ')}
         </p>
-        {run.recovery && <div className="rounded-lg bg-[#F3F4F6] p-3 text-xs space-y-1" aria-live="polite">
+        {run.recovery && <div className="rounded-[5px] bg-[#F3F4F6] p-3 text-xs space-y-1" aria-live="polite">
           <div>Episode {run.recovery.episode_number}, shot {run.recovery.shot_number} · {run.recovery.stage}</div>
           <div>{run.episodes.reduce((total,episode)=>total+episode.shots.length,0)} shot tervalidasi · percobaan {run.recovery.attempt}</div>
           {run.recovery.stage==='Waiting for Provider' && <div>Percobaan ulang provider: {run.recovery.provider_retries}/2</div>}
@@ -260,14 +293,16 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
         </div>
         {run.actions.some(action=>['master_image','storyboard_image'].includes(action.kind)&&action.status==='allowed')&&
           <button onClick={dispatchImages} disabled={dispatchingImages}
-            className="px-3 py-1 rounded-lg bg-emerald-700 text-white disabled:opacity-50">
-            {dispatchingImages?'Mengirim…':'Kirim semua gambar tertunda ke Flow Agent'}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#171717] px-3 py-1 text-white hover:bg-[#303030] disabled:opacity-50">
+            <Images size={14} aria-hidden="true" />
+            {dispatchingImages ? 'Mengirim…' : 'Buat Semua Master'}
           </button>}
         {run.status === 'planning' && (
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-[#6B7280]">
-              <LoaderCircle size={14} className="animate-spin" />
-              Membuat master karakter dan 7 shot per episode.
+              {run.recovery?.stage === 'Waiting for Provider'
+                ? 'Menunggu provider storyboard.'
+                : `Menyusun storyboard: ${run.episodes.reduce((total, episode) => total + episode.shots.length, 0)}/${run.episode_count * 7} shot tervalidasi.`}
             </div>
             <button
               onClick={handleStop}
@@ -285,20 +320,14 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
         {message && <p className="text-red-600">{message}</p>}
       </div>
       {run.characters.length > 0 && (
-        <div className="rounded-2xl border border-[#E5E7EB] overflow-hidden">
+        <div className="rounded-[5px] border border-[#E5E7EB] overflow-hidden">
           <h3 className="font-semibold px-4 py-3 bg-[#F9F9F8]">
             Master Karakter
           </h3>
           <div className="divide-y divide-[#E5E7EB]">
             {run.characters.map((character) => (
               <div key={character.id} className="p-3 flex gap-3">
-                {character.image_path && (
-                  <img
-                    src={imageUrl(character.image_path)}
-                    alt={character.name}
-                    className="w-16 h-20 object-cover rounded-lg"
-                  />
-                )}
+                {character.image_path && imageThumbnail(character.image_path, character.name, 'w-16 h-20')}
                 <div className="min-w-0 flex-1 space-y-1">
                   <strong>{character.name}</strong>
                   <p className="text-[#4B5563]">{character.description}</p>
@@ -315,20 +344,14 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
       )}
 
       {run.properties && run.properties.length > 0 && (
-        <div className="rounded-2xl border border-[#E5E7EB] overflow-hidden">
+        <div className="rounded-[5px] border border-[#E5E7EB] overflow-hidden">
           <h3 className="font-semibold px-4 py-3 bg-[#F9F9F8]">
             Master Properti
           </h3>
           <div className="divide-y divide-[#E5E7EB]">
             {run.properties.map((prop) => (
               <div key={prop.id} className="p-3 flex gap-3">
-                {prop.image_path && (
-                  <img
-                    src={imageUrl(prop.image_path)}
-                    alt={prop.name}
-                    className="w-16 h-20 object-cover rounded-lg"
-                  />
-                )}
+                {prop.image_path && imageThumbnail(prop.image_path, prop.name, 'w-16 h-20')}
                 <div className="min-w-0 flex-1 space-y-1">
                   <strong>{prop.name}</strong>
                   <p className="text-[#4B5563]">{prop.description}</p>
@@ -345,20 +368,14 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
       )}
 
       {run.locations && run.locations.length > 0 && (
-        <div className="rounded-2xl border border-[#E5E7EB] overflow-hidden">
+        <div className="rounded-[5px] border border-[#E5E7EB] overflow-hidden">
           <h3 className="font-semibold px-4 py-3 bg-[#F9F9F8]">
             Master Lokasi
           </h3>
           <div className="divide-y divide-[#E5E7EB]">
             {run.locations.map((loc) => (
               <div key={loc.id} className="p-3 flex gap-3">
-                {loc.image_path && (
-                  <img
-                    src={imageUrl(loc.image_path)}
-                    alt={loc.name}
-                    className="w-16 h-20 object-cover rounded-lg"
-                  />
-                )}
+                {loc.image_path && imageThumbnail(loc.image_path, loc.name, 'w-16 h-20')}
                 <div className="min-w-0 flex-1 space-y-1">
                   <strong>{loc.name}</strong>
                   <p className="text-[#4B5563]">{loc.description}</p>
@@ -376,7 +393,7 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
       {run.episodes.map((episode) => (
         <div
           key={episode.id}
-          className="rounded-2xl border border-[#E5E7EB] overflow-hidden"
+          className="rounded-[5px] border border-[#E5E7EB] overflow-hidden"
         >
           <div className="px-4 py-3 bg-[#F9F9F8]">
             <h3 className="font-semibold">
@@ -439,11 +456,7 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
                       </details>
                       {shot.image_path && (
                         <div className="space-y-2">
-                          <img
-                            src={imageUrl(shot.image_path)}
-                            alt={`Storyboard shot ${shot.number}`}
-                            className="w-28 h-40 object-cover rounded-lg"
-                          />
+                          {imageThumbnail(shot.image_path, `Storyboard episode ${episode.number}, shot ${shot.number}`, 'w-28 h-40')}
                           <div>
                             {(() => {
                               const sbAction = findAction(shot.id, 'storyboard_image');
@@ -451,10 +464,8 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
                               return (
                                 <button
                                   onClick={() => {
-                                    const epNum = String(episode.number).padStart(2, '0');
-                                    const shotNum = String(shot.number).padStart(2, '0');
-                                    const defaultName = `STORYBOARD_EP${epNum}_C${shotNum}_01.png`;
-                                    handleDownloadImage(imageUrl(shot.image_path!), `VidooStoryboard_Ep${episode.number}`, defaultName);
+                                    const defaultName = `${storyboardAssetName(episode.number, shot.number, shot.image_prompt)}.png`;
+                                    handleDownloadImage(imageUrl(shot.image_path!), taskFolder(run.taskTitle), defaultName);
                                   }}
                                   className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#171717] text-white text-[10px] cursor-pointer"
                                 >
@@ -486,6 +497,36 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
           </div>
         </div>
       ))}
+      {modalImage && (
+        <div
+          role="presentation"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
+          onClick={() => setModalImage(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={modalImage.title}
+            className="relative flex max-h-full max-w-full flex-col items-center"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setModalImage(null)}
+              aria-label="Tutup gambar"
+              className="absolute right-2 top-2 bg-black/70 p-2 text-white hover:bg-black focus-visible:outline-2 focus-visible:outline-white"
+            >
+              <X size={20} />
+            </button>
+            <img
+              src={modalImage.url}
+              alt={modalImage.title}
+              className="max-h-[90vh] max-w-[95vw] object-contain"
+            />
+          </div>
+        </div>
+      )}
       {modalPrompt && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="bg-white rounded-2xl max-w-xl w-full p-6 space-y-4 shadow-xl border border-[#E5E7EB]">

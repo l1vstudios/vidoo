@@ -46,6 +46,6 @@ export function retryAfterMs(header:string|null,now=Date.now()):number|undefined
 }
 
 export function imageJobIdentity(assetId:string,prompt:string,references:string[],aspectRatio:string,model='Nano Banana 3',resolution='Standard') {
-  const promptHash=createHash('sha256').update(JSON.stringify({prompt,references,aspectRatio,model,resolution})).digest('hex');
+  const promptHash=createHash('sha256').update(JSON.stringify({assetId,prompt,references,aspectRatio,model,resolution})).digest('hex');
   return {promptHash,logicalRequestId:`${assetId}-${promptHash.slice(0,24)}`};
 }

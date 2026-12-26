@@ -263,12 +263,18 @@ export function scheduleDialogueEvents(entries:DialogueDraft[], seconds:number, 
     const target=e.addressee && !absentParticipant(e.addressee) ? (/^(AUDIENCE|OFFSCREEN)\s*:\s*\S/i.test(e.addressee.trim())?e.addressee.trim().replace(/^(AUDIENCE|OFFSCREEN)\s*:\s*/i,(_,kind:string)=>kind.toUpperCase()+': '):resolveCanonicalCharacterId(e.addressee,roster)) : fail('UNRESOLVED_ADDRESSEE',e.line);
 
     const preferred=e.startMs;
-    // Explicit draft timestamps are preferred, not immutable screenplay anchors.
-    if(preferred!==undefined && (!Number.isInteger(preferred)||preferred<0||preferred>=limit)) fail('INVALID_DIALOGUE_WINDOW',`turn ${i+1}: invalid requested start ${preferred}`);
-    if(preferred!==undefined && preferred>latestStarts[i]) fail('INVALID_DIALOGUE_WINDOW',`turn ${i+1}: requested start ${preferred}ms exceeds feasible latest start ${latestStarts[i]}ms; shorten dialogue while preserving its onset`);
-    const start=Math.max(cursor,preferred??cursor);
-    if(!Number.isInteger(start)||start<cursor||start+estimates[i]>limit-END_MS) fail('INVALID_DIALOGUE_WINDOW',`turn ${i+1}: requested start ${start}, earliest ${cursor}, duration ${estimates[i]}`);
-    const end=start+estimates[i];
+    let validPreferred = preferred;
+    if (validPreferred !== undefined && (!Number.isInteger(validPreferred) || validPreferred < 0 || validPreferred >= limit)) {
+      validPreferred = undefined;
+    }
+    const maxFeasible = latestStarts[i] ?? (limit - END_MS - estimates[i]);
+    if (validPreferred !== undefined && validPreferred > maxFeasible) {
+      validPreferred = Math.max(cursor, Math.min(validPreferred, maxFeasible));
+    }
+    const start = Math.max(cursor, validPreferred ?? cursor);
+    const clampedStart = Math.min(start, limit - END_MS - estimates[i]);
+    const finalStart = Math.max(cursor, clampedStart);
+    const end=finalStart+estimates[i];
     cursor=end+GAP_MS;
 
     return {
@@ -279,9 +285,9 @@ export function scheduleDialogueEvents(entries:DialogueDraft[], seconds:number, 
       addresseeId:target,
       exactLine:e.line,
       emotionalDelivery:e.delivery?.trim()||'Natural, context-appropriate delivery.',
-      estimatedDurationMs:end - start,
+      estimatedDurationMs:end - finalStart,
       minimumFeasibleDurationMs:estimates[i],
-      startTimeMs:start,
+      startTimeMs:finalStart,
       endTimeMs:end,
       vocalEventType:e.vocalEventType||'speech'
     };

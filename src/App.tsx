@@ -7,6 +7,7 @@ import { VidooApi } from './components/VidooApi';
 import { Pricing } from './components/Pricing';
 import { WorkspaceModal } from './components/WorkspaceModal';
 import { FlowJobMonitor } from './components/FlowJobMonitor';
+import { VidooScheduler } from './components/VidooScheduler';
 import { TaskItem, ProjectItem } from './types';
 import { api } from './lib/api';
 
@@ -243,6 +244,8 @@ export const App: React.FC = () => {
         <Channels onOpenWorkspaceModal={() => setIsWorkspaceModalOpen(true)} />
       ) : activeNav === 'flow-monitor' ? (
         <FlowJobMonitor />
+      ) : activeNav === 'scheduler' ? (
+        <VidooScheduler />
       ) : activeNav === 'vidoo-api' ? (
         <VidooApi onOpenWorkspaceModal={() => setIsWorkspaceModalOpen(true)} />
       ) : activeNav === 'pricing' ? (

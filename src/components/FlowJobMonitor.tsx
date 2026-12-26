@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 
-interface ImageJob {
+export interface ImageJob {
   job_id: string;
   logical_request_id: string;
   project_id: string;
@@ -45,27 +45,38 @@ export const FlowJobMonitor: React.FC = () => {
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'dashboard' | 'table' | 'logs'>('dashboard');
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 10;
 
   const loadData = async () => {
-    try {
-      const [jobsRes, healthRes] = await Promise.all([
-        api<ImageJob[]>('/image-jobs').catch(() => []),
-        api<any>('/health').catch(() => null),
-      ]);
-      setJobs(jobsRes || []);
-      setHealth(healthRes);
-    } catch {
-      // ignore
-    }
+    const rows = await api<ImageJob[]>('/image-jobs').catch(() => null);
+    if (rows) setJobs(rows);
   };
 
   useEffect(() => {
-    void loadData();
-    const timer = setInterval(loadData, 2000);
-    return () => clearInterval(timer);
+    let stopped = false;
+    let jobsTimer: ReturnType<typeof setTimeout>;
+    const pollJobs = async () => {
+      const rows = await api<ImageJob[]>('/image-jobs').catch(() => null);
+      if (stopped) return;
+      if (rows) setJobs(rows);
+      jobsTimer = setTimeout(pollJobs, 750);
+    };
+    const pollHealth = async () => {
+      const result = await api('/health').catch(() => null);
+      if (!stopped) setHealth(result);
+    };
+    void pollJobs();
+    void pollHealth();
+    const healthTimer = setInterval(pollHealth, 5000);
+    return () => {
+      stopped = true;
+      clearTimeout(jobsTimer);
+      clearInterval(healthTimer);
+    };
   }, []);
 
-  const activeJob = jobs.find((j) => ['SUBMITTING', 'SUBMITTED', 'GENERATING', 'CONFIGURING', 'UPLOADING_REFERENCES'].includes(j.job_status)) || jobs[0];
+  const activeJob = jobs.find((j) => ['QUEUED', 'SUBMITTING', 'SUBMITTED', 'GENERATING', 'CONFIGURING', 'UPLOADING_REFERENCES'].includes(j.job_status));
 
   const filteredJobs = jobs.filter((j) => {
     if (filterType !== 'ALL' && j.asset_type !== filterType) return false;
@@ -73,6 +84,9 @@ export const FlowJobMonitor: React.FC = () => {
     if (searchQuery && !j.asset_id.includes(searchQuery) && !j.job_id.includes(searchQuery) && !j.full_prompt.toLowerCase().includes(searchQuery.toLowerCase())) return false;
     return true;
   });
+
+  const totalPages = Math.ceil(filteredJobs.length / pageSize) || 1;
+  const paginatedJobs = filteredJobs.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   const stats = {
     total: jobs.length,
@@ -88,11 +102,8 @@ export const FlowJobMonitor: React.FC = () => {
       {/* Header */}
       <header className="h-16 px-6 bg-white border-b border-[#ECECEC] flex items-center justify-between shrink-0">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-[#171717] text-white flex items-center justify-center">
-            <Activity size={20} />
-          </div>
           <div>
-            <h1 className="text-sm font-bold text-[#171717]">Flow Job Monitor</h1>
+            <h1 className="text-sm font-bold text-[#171717]">Vidoo Job</h1>
             <p className="text-[11px] text-[#6B7280]">Realtime Google Flow Automation & Asset Pipeline</p>
           </div>
         </div>
@@ -146,96 +157,112 @@ export const FlowJobMonitor: React.FC = () => {
           <div className="space-y-6 max-w-7xl mx-auto">
             {/* Stats Cards */}
             <div className="grid grid-cols-6 gap-4">
-              <div className="bg-white p-4 rounded-2xl border border-[#ECECEC] shadow-sm">
+              <div className="bg-white p-4 rounded-[5px] border border-[#ECECEC] shadow-sm">
                 <p className="text-[11px] font-semibold text-[#6B7280]">Total Jobs</p>
                 <p className="text-2xl font-bold text-[#171717] mt-1">{stats.total}</p>
               </div>
-              <div className="bg-white p-4 rounded-2xl border border-[#ECECEC] shadow-sm">
+              <div className="bg-white p-4 rounded-[5px] border border-[#ECECEC] shadow-sm">
                 <p className="text-[11px] font-semibold text-[#6B7280]">Queued</p>
                 <p className="text-2xl font-bold text-[#D97706] mt-1">{stats.queued}</p>
               </div>
-              <div className="bg-white p-4 rounded-2xl border border-[#ECECEC] shadow-sm">
+              <div className="bg-white p-4 rounded-[5px] border border-[#ECECEC] shadow-sm">
                 <p className="text-[11px] font-semibold text-[#6B7280]">Waiting Ref</p>
                 <p className="text-2xl font-bold text-[#3B82F6] mt-1">{stats.waiting}</p>
               </div>
-              <div className="bg-white p-4 rounded-2xl border border-[#ECECEC] shadow-sm">
+              <div className="bg-white p-4 rounded-[5px] border border-[#ECECEC] shadow-sm">
                 <p className="text-[11px] font-semibold text-[#6B7280]">Active Generating</p>
                 <p className="text-2xl font-bold text-[#8B5CF6] mt-1">{stats.active}</p>
               </div>
-              <div className="bg-white p-4 rounded-2xl border border-[#ECECEC] shadow-sm">
+              <div className="bg-white p-4 rounded-[5px] border border-[#ECECEC] shadow-sm">
                 <p className="text-[11px] font-semibold text-[#6B7280]">Completed</p>
                 <p className="text-2xl font-bold text-[#10B981] mt-1">{stats.completed}</p>
               </div>
-              <div className="bg-white p-4 rounded-2xl border border-[#ECECEC] shadow-sm">
+              <div className="bg-white p-4 rounded-[5px] border border-[#ECECEC] shadow-sm">
                 <p className="text-[11px] font-semibold text-[#6B7280]">Failed / Timeout</p>
                 <p className="text-2xl font-bold text-[#EF4444] mt-1">{stats.failed}</p>
               </div>
             </div>
 
-            {/* Active Generation Card */}
-            <div className="bg-white rounded-3xl border border-[#ECECEC] p-6 shadow-sm space-y-4">
-              <div className="flex items-center justify-between border-b border-[#ECECEC] pb-4">
+            {/* Active Generation Table */}
+            <div className="bg-white border border-[#ECECEC] shadow-sm overflow-hidden">
+              <div className="flex items-center justify-between px-6 py-4 border-b border-[#ECECEC] bg-[#F9F9F8]">
                 <div className="flex items-center gap-3">
-                  <div className="w-3 h-3 rounded-full bg-[#10B981] animate-ping" />
-                  <h2 className="text-sm font-bold text-[#171717]">Active Generation Card & Pipeline Status</h2>
+                  <h2 className="text-xs font-bold text-[#171717] uppercase tracking-wider">Active Generation & Pipeline Status</h2>
                 </div>
-                <span className="px-3 py-1 bg-[#FEF3C7] text-[#D97706] rounded-full text-xs font-bold uppercase tracking-wider">
+                <span className="px-2.5 py-0.5 bg-[#FEF3C7] text-[#D97706] text-[11px] font-bold uppercase">
                   {activeJob ? activeJob.job_status : 'IDLE'}
                 </span>
               </div>
 
               {activeJob ? (
-                <div className="grid grid-cols-2 gap-6">
-                  <div className="space-y-3">
-                    <div>
-                      <p className="text-xs text-[#6B7280]">Asset ID / Type</p>
-                      <p className="text-sm font-bold text-[#171717]">{activeJob.asset_id} ({activeJob.asset_type})</p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-[#6B7280]">Requested Model & Settings</p>
-                      <p className="text-xs font-semibold text-[#374151]">Model: {activeJob.requested_model} &bull; AR: {activeJob.requested_aspect_ratio} &bull; Res: {activeJob.requested_resolution}</p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-[#6B7280]">Logical Request ID</p>
-                      <p className="text-xs font-mono text-[#4B5563] bg-[#F9F9F8] p-2 rounded-xl">{activeJob.logical_request_id}</p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-[#6B7280]">Prompt</p>
-                      <p className="text-xs text-[#374151] bg-[#F9F9F8] p-3 rounded-xl max-h-24 overflow-y-auto">{activeJob.full_prompt}</p>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col justify-between bg-[#F9F9F8] p-5 rounded-2xl border border-[#ECECEC]">
-                    <div className="space-y-4">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-[#374151]">Submission Attempts</span>
-                        <span className="text-xs font-bold text-[#171717]">{activeJob.submission_attempts} (Locked: {activeJob.submission_locked})</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-[#374151]">Output Destination</span>
-                        <span className="text-xs font-mono text-[#6B7280] truncate max-w-[200px]">{activeJob.output_path || '~/Downloads/...'}</span>
-                      </div>
-                      <div className="space-y-1.5">
-                        <div className="flex justify-between text-xs">
-                          <span className="font-medium text-[#6B7280]">Progress Status</span>
-                          <span className="font-bold text-[#171717]">{activeJob.job_status}</span>
-                        </div>
-                        <div className="w-full bg-[#E5E7EB] h-2 rounded-full overflow-hidden">
-                          <div className="bg-[#10B981] h-full transition-all duration-500 animate-pulse" style={{ width: activeJob.job_status === 'COMPLETED' ? '100%' : '65%' }} />
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-3 pt-4 border-t border-[#ECECEC]">
-                      <button
-                        onClick={() => setSelectedJob(activeJob)}
-                        className="flex-1 py-2 bg-[#171717] text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2"
-                      >
-                        <Eye size={14} />
-                        <span>View Details</span>
-                      </button>
-                    </div>
-                  </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <tbody className="divide-y divide-[#ECECEC]">
+                      <tr className="hover:bg-[#F9F9F8]">
+                        <td className="p-4 font-semibold text-[#6B7280] w-1/4">Asset ID / Type</td>
+                        <td className="p-4 font-bold text-[#171717]">{activeJob.asset_id} ({activeJob.asset_type})</td>
+                      </tr>
+                      <tr className="hover:bg-[#F9F9F8]">
+                        <td className="p-4 font-semibold text-[#6B7280]">Requested Model & Settings</td>
+                        <td className="p-4 text-[#374151]">Model: {activeJob.requested_model} &bull; AR: {activeJob.requested_aspect_ratio} &bull; Res: {activeJob.requested_resolution}</td>
+                      </tr>
+                      <tr className="hover:bg-[#F9F9F8]">
+                        <td className="p-4 font-semibold text-[#6B7280]">Logical Request ID</td>
+                        <td className="p-4 font-mono text-[#4B5563]">{activeJob.logical_request_id}</td>
+                      </tr>
+                      <tr className="hover:bg-[#F9F9F8]">
+                        <td className="p-4 font-semibold text-[#6B7280]">Prompt</td>
+                        <td className="p-4">
+                          <div className="flex items-center justify-between gap-4">
+                            <span className="text-xs text-[#6B7280] truncate max-w-md font-mono">{activeJob.full_prompt.slice(0, 70)}...</span>
+                            <button
+                              onClick={() => setSelectedJob(activeJob)}
+                              className="px-2.5 py-1 bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#374151] text-[11px] font-semibold flex items-center gap-1 shrink-0 rounded-lg transition-all"
+                            >
+                              <Eye size={12} />
+                              <span>Detail Prompt</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                      <tr className="hover:bg-[#F9F9F8]">
+                        <td className="p-4 font-semibold text-[#6B7280]">Submission Attempts</td>
+                        <td className="p-4 font-bold text-[#171717]">{activeJob.submission_attempts} (Locked: {activeJob.submission_locked})</td>
+                      </tr>
+                      <tr className="hover:bg-[#F9F9F8]">
+                        <td className="p-4 font-semibold text-[#6B7280]">Output Destination</td>
+                        <td className="p-4 font-mono text-[#6B7280]">{activeJob.output_path || '~/Downloads/...'}</td>
+                      </tr>
+                      <tr className="hover:bg-[#F9F9F8]">
+                        <td className="p-4 font-semibold text-[#6B7280]">Progress Status</td>
+                        <td className="p-4">
+                          <div className="flex items-center justify-between gap-4">
+                            <span className="font-bold text-[#171717]">{activeJob.job_status}</span>
+                            <div className="flex items-center gap-2">
+                              {['QUEUED', 'SUBMITTING', 'SUBMITTED', 'GENERATING'].includes(activeJob.job_status) && (
+                                <button
+                                  onClick={async () => {
+                                    await api(`/image-jobs/${activeJob.job_id}/stop`, { method: 'POST' });
+                                    await loadData();
+                                  }}
+                                  className="px-3 py-1 bg-[#EF4444] hover:bg-[#DC2626] text-white text-[11px] font-semibold rounded-lg transition-all"
+                                >
+                                  Hentikan Job
+                                </button>
+                              )}
+                              <button
+                                onClick={() => setSelectedJob(activeJob)}
+                                className="px-3 py-1 bg-[#171717] text-white text-[11px] font-semibold flex items-center gap-1.5 rounded-lg transition-all"
+                              >
+                                <Eye size={12} />
+                                <span>View Details</span>
+                              </button>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
               ) : (
                 <div className="py-12 text-center text-[#9CA3AF]">
@@ -248,7 +275,7 @@ export const FlowJobMonitor: React.FC = () => {
         )}
 
         {activeTab === 'table' && (
-          <div className="space-y-4 max-w-7xl mx-auto bg-white rounded-3xl border border-[#ECECEC] p-6 shadow-sm">
+          <div className="space-y-4 max-w-7xl mx-auto bg-white border border-[#ECECEC] p-6 shadow-sm">
             <div className="flex items-center justify-between gap-4 pb-4 border-b border-[#ECECEC]">
               <div className="flex items-center gap-3 flex-1">
                 <Search size={16} className="text-[#9CA3AF]" />
@@ -283,6 +310,15 @@ export const FlowJobMonitor: React.FC = () => {
                   <option value="COMPLETED">Completed</option>
                   <option value="FAILED">Failed</option>
                 </select>
+                <button
+                  onClick={async () => {
+                    await api('/image-jobs/clear', { method: 'POST' });
+                    await loadData();
+                  }}
+                  className="px-3 py-1.5 bg-[#EF4444] hover:bg-[#DC2626] text-white rounded-lg text-xs font-semibold transition-all"
+                >
+                  Clear Table
+                </button>
               </div>
             </div>
 
@@ -294,14 +330,17 @@ export const FlowJobMonitor: React.FC = () => {
                     <th className="p-3">Type</th>
                     <th className="p-3">Model</th>
                     <th className="p-3">Status</th>
+                    <th className="p-3">Progress</th>
                     <th className="p-3">Attempts</th>
                     <th className="p-3">Created</th>
                     <th className="p-3">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#ECECEC]">
-                  {filteredJobs.map((j) => (
-                    <tr key={j.job_id} className="hover:bg-[#F9F9F8]">
+                  {paginatedJobs.map((j) => {
+                    const progress = j.job_status === 'COMPLETED'
+                      ? 100 : Math.max(0, Math.min(100, Math.round(Number(j.generation_progress) || 0)));
+                    return <tr key={j.job_id} className="hover:bg-[#F9F9F8]">
                       <td className="p-3 font-semibold text-[#171717]">{j.asset_id}</td>
                       <td className="p-3 text-[#4B5563]">{j.asset_type}</td>
                       <td className="p-3 text-[#4B5563]">{j.requested_model}</td>
@@ -313,6 +352,17 @@ export const FlowJobMonitor: React.FC = () => {
                           {j.job_status}
                         </span>
                       </td>
+                      <td className="p-3 min-w-28">
+                        <div className="flex items-center gap-2">
+                          <div className="h-1.5 w-16 overflow-hidden rounded-full bg-[#E5E7EB]">
+                            <div className={`h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none ${j.job_status === 'FAILED' ? 'bg-[#EF4444]' : j.job_status === 'COMPLETED' ? 'bg-[#10B981]' : 'bg-[#F59E0B]'}`}
+                              style={{ width: `${progress}%` }} />
+                          </div>
+                          <span className="font-semibold tabular-nums">{progress}%</span>
+                        </div>
+                        {progress >= 100 && j.job_status !== 'COMPLETED' &&
+                          <span className="text-[10px] text-[#6B7280]">{j.job_status === 'FAILED' ? 'Validasi gagal' : 'Memvalidasi hasil'}</span>}
+                      </td>
                       <td className="p-3 text-[#4B5563]">{j.submission_attempts}</td>
                       <td className="p-3 text-[#6B7280]">{new Date(j.created_at).toLocaleTimeString()}</td>
                       <td className="p-3">
@@ -323,22 +373,76 @@ export const FlowJobMonitor: React.FC = () => {
                           Details
                         </button>
                       </td>
-                    </tr>
-                  ))}
+                    </tr>;
+                  })}
                 </tbody>
               </table>
             </div>
+
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between pt-4 border-t border-[#ECECEC]">
+                <span className="text-xs text-[#6B7280]">
+                  Halaman {currentPage} dari {totalPages} (Total {filteredJobs.length} job)
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    disabled={currentPage === 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="px-3 py-1.5 bg-[#F3F4F6] text-[#374151] rounded-lg text-xs font-semibold disabled:opacity-40 hover:bg-[#E5E7EB] transition-all"
+                  >
+                    &larr; Prev
+                  </button>
+                  {Array.from({ length: totalPages }, (_, i) => i + 1)
+                    .filter((p) => p === 1 || p === totalPages || Math.abs(p - currentPage) <= 2)
+                    .map((p, idx, arr) => (
+                      <React.Fragment key={p}>
+                        {idx > 0 && arr[idx - 1] !== p - 1 && (
+                          <span className="px-1.5 text-xs text-[#9CA3AF]">...</span>
+                        )}
+                        <button
+                          onClick={() => setCurrentPage(p)}
+                          className={`w-8 h-8 rounded-lg text-xs font-bold transition-all ${
+                            currentPage === p
+                              ? 'bg-[#171717] text-white shadow-sm'
+                              : 'bg-[#F3F4F6] text-[#374151] hover:bg-[#E5E7EB]'
+                          }`}
+                        >
+                          {p}
+                        </button>
+                      </React.Fragment>
+                    ))}
+                  <button
+                    disabled={currentPage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="px-3 py-1.5 bg-[#F3F4F6] text-[#374151] rounded-lg text-xs font-semibold disabled:opacity-40 hover:bg-[#E5E7EB] transition-all"
+                  >
+                    Next &rarr;
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
         {activeTab === 'logs' && (
-          <div className="space-y-4 max-w-7xl mx-auto bg-[#171717] text-[#E5E7EB] rounded-3xl p-6 font-mono text-xs shadow-sm">
+          <div className="space-y-4 max-w-7xl mx-auto bg-[#171717] text-[#E5E7EB] border border-[#333] p-6 font-mono text-xs shadow-sm">
             <div className="flex items-center justify-between border-b border-[#374151] pb-3">
               <div className="flex items-center gap-2">
                 <Terminal size={16} className="text-[#10B981]" />
                 <span className="font-bold text-white">Execution Logs (OMP Google Flow Engine)</span>
               </div>
-              <span className="text-[10px] text-[#9CA3AF]">Live streaming via jobs.sqlite</span>
+              <div className="flex items-center gap-3">
+                <span className="text-[10px] text-[#9CA3AF]">Live streaming via jobs.sqlite</span>
+                <button
+                  onClick={async () => {
+                    await api('/image-jobs/clear', { method: 'POST' });
+                    await loadData();
+                  }}
+                  className="px-2.5 py-1 bg-[#374151] hover:bg-[#4B5563] text-white text-[10px] rounded font-semibold transition-all"
+                >
+                  Clear Logs
+                </button>
+              </div>
             </div>
             <div className="space-y-1.5 max-h-[500px] overflow-y-auto">
               <p className="text-[#10B981]">[INFO] OMP Google Flow Automation Engine initialized.</p>

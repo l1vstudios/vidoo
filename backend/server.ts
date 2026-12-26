@@ -1,10 +1,13 @@
-import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
+import { randomBytes, createCipheriv, createDecipheriv, createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { mkdir, readdir, unlink, writeFile } from 'node:fs/promises';
 import { db, migrate } from './db';
 import { classifyRecovery, imageJobIdentity, recoveryFingerprint, retryAfterMs, type RecoveryDiagnostic } from './recovery';
 import { loadSuperDirectorSource } from './superdirector_source';
+import { parseFlowResult, readFlowOutput } from './flow_result';
+import { withFlowProgress } from './flow_progress';
+import { imageFilename, masterAssetName, storyboardAssetName, taskFolder } from '../src/lib/imageNaming';
 import {
   styles,
   durations,
@@ -35,6 +38,24 @@ const secretPath = join(dataDir, 'secret');
 const port = 4187;
 // Image generation is opt-in; planning never starts rendering automatically.
 const autoImages = process.env.VIDOO_AUTO_IMAGES === '1';
+
+// Global async queue mutex to ensure strict sequential execution of image generation jobs one-by-one
+let imageQueueLock = Promise.resolve();
+const liveFlowProgress = new Map<string, number>();
+
+function imageJobProgress(jobs: { job_id: string; job_status: string; generation_progress: number; asset_id: string }[]) {
+  return withFlowProgress(jobs).map(job => {
+    if (!['SUBMITTED', 'GENERATING'].includes(job.job_status)) return job;
+    const live = liveFlowProgress.get(job.job_id) ?? 0;
+    // OMP may report 100 for a previous card before this job has a verified image.
+    const progress = Math.max(live, job.generation_progress < 100 ? job.generation_progress : 0);
+    return {
+      ...job,
+      job_status: progress > 0 ? 'GENERATING' : job.job_status,
+      generation_progress: progress,
+    };
+  });
+}
 const FLOW_MODEL='Nano Banana 3';
 const FLOW_RESOLUTION='Standard';
 
@@ -568,6 +589,8 @@ async function planRun(
 }
 
 async function snapshot(id: string) {
+  await db`UPDATE actions SET status = 'failed', error_message = 'Job gambar melewati batas waktu. Coba lagi dari tombol action.' WHERE run_id = ${id} AND status = 'running' AND kind IN ('master_image', 'storyboard_image') AND updated_at < NOW() - INTERVAL 16 MINUTE`;
+  await db`UPDATE image_jobs SET job_status = 'FAILED', error_message = 'Job gambar melewati batas waktu.' WHERE project_id = ${id} AND job_status IN ('QUEUED', 'WAITING_FOR_REFERENCES', 'SUBMITTING', 'SUBMITTED', 'GENERATING', 'CONFIGURING', 'UPLOADING_REFERENCES') AND updated_at < NOW() - INTERVAL 16 MINUTE`;
   const [run] = await db`SELECT * FROM runs WHERE id = ${id}`;
   if (!run) return null;
   const characters =
@@ -580,12 +603,23 @@ async function snapshot(id: string) {
     await db`SELECT * FROM episodes WHERE run_id = ${id} ORDER BY number`;
   const shots =
     await db`SELECT s.* FROM shots s JOIN episodes e ON e.id = s.episode_id WHERE e.run_id = ${id} ORDER BY e.number, s.number`;
+  if(run.status==='planning' && shots.length >= Number(run.episode_count)*7) {
+    await db`UPDATE runs SET status = 'ready' WHERE id = ${id} AND status = 'planning'`;
+    run.status='ready';
+  }
   const actions =
     await db`SELECT * FROM actions WHERE run_id = ${id} ORDER BY created_at, kind`;
+  const activeJobs = actions.some((action: { status: string }) => action.status === 'running')
+    ? await db`SELECT job_id, asset_id, job_status, generation_progress FROM image_jobs WHERE project_id = ${id} AND job_status IN ('SUBMITTED', 'GENERATING') ORDER BY created_at DESC`
+    : [];
+  const jobProgress = activeJobs.length
+    ? imageJobProgress(activeJobs).find(job => liveFlowProgress.has(job.job_id))
+    : undefined;
   const [progress]=await db`SELECT episode_number, shot_number, stage, attempt, provider_retries, root_cause, strategy, history_json FROM recovery_progress WHERE run_id = ${id}`;
   const [context]=await db`SELECT run_id FROM planning_context WHERE run_id = ${id}`;
   const [checkpointCount]=await db`SELECT COUNT(*) AS total FROM shot_checkpoints c JOIN shots s ON s.id = c.shot_id JOIN episodes e ON e.id = s.episode_id WHERE e.run_id = ${id}`;
   const [jobCount]=await db`SELECT COUNT(*) AS total FROM image_jobs WHERE project_id = ${id}`;
+  const [taskRow]=await db`SELECT title FROM tasks WHERE run_id = ${id} LIMIT 1`;
   const settings=await config();
   const recoveryHistory=progress?JSON.parse(String(progress.history_json)):[];
   const stalled=run.status==='planning'&&progress?.stage==='Failed — Manual Review Required';
@@ -600,6 +634,7 @@ async function snapshot(id: string) {
     imageEngine:settings.image_engine,
     autoImages,
     imageJobCount:Number(jobCount?.total||0),
+    taskTitle:taskRow?.title || `Run_${id.slice(0,8)}`,
     characters,
     properties,
     locations,
@@ -609,7 +644,11 @@ async function snapshot(id: string) {
         .filter((shot: Record<string, unknown>) => shot.episode_id === episode.id)
         .map((shot: Record<string, unknown>) => ({ ...shot, beats: JSON.parse(String(shot.beats_json)) })),
     })),
-    actions,
+    actions: actions.map((action: { status: string; target_id: string }) => ({
+      ...action,
+      generation_progress: action.status === 'running' && action.target_id === jobProgress?.asset_id
+        ? jobProgress.generation_progress : undefined,
+    })),
   };
 }
 
@@ -622,7 +661,7 @@ async function hermesPython() {
 }
 const flowPython=()=>process.env.VIDOO_FLOW_PYTHON||'python3';
 
-async function generateImage(prompt: string, references: string[], aspectRatio: string, assetId = crypto.randomUUID(), projectId = 'default', assetType = 'master_image', engineOverride?:'omp-google-flow') {
+async function generateImage(prompt: string, references: string[], aspectRatio: string, assetId = crypto.randomUUID(), projectId = 'default', assetType = 'master_image', engineOverride?:'omp-google-flow', taskName = 'Vidoo_Task', assetName = '', regenerate = false) {
   console.info('[Vidoo] image provider resolving',assetType,assetId);
   const settings = await config();
   const engine = engineOverride || settings?.image_engine || 'omp-google-flow';
@@ -678,22 +717,27 @@ async function generateImage(prompt: string, references: string[], aspectRatio: 
   const {promptHash,logicalRequestId}=imageJobIdentity(assetId,prompt,references,aspectRatio,FLOW_MODEL,FLOW_RESOLUTION);
   console.info('[Vidoo] image job lookup',logicalRequestId);
   const [existingJob]=await db`SELECT job_id, job_status, output_path, submission_locked FROM image_jobs WHERE project_id = ${projectId} AND asset_id = ${assetId} AND asset_type = ${assetType} AND prompt_hash = ${promptHash} ORDER BY created_at DESC LIMIT 1`;
-  if(existingJob?.job_status==='COMPLETED'&&existingJob.output_path&&await Bun.file(join(assetDir,String(existingJob.output_path))).exists())
+  if(!regenerate && existingJob?.job_status==='COMPLETED'&&existingJob.output_path&&await Bun.file(join(assetDir,String(existingJob.output_path))).exists())
     return String(existingJob.output_path);
-  if(existingJob && !(existingJob.job_status==='QUEUED'&&!existingJob.submission_locked))
+  if(existingJob && !['COMPLETED','FAILED'].includes(String(existingJob.job_status)) && !(existingJob.job_status==='QUEUED'&&!existingJob.submission_locked))
     throw new Error('IMAGE_JOB_ACTIVE: existing logical Google Flow job '+existingJob.job_id+' is '+existingJob.job_status);
-  const jobId = existingJob?String(existingJob.job_id):crypto.randomUUID();
+  if(existingJob?.job_status==='FAILED' && !regenerate)
+    throw new Error('IMAGE_JOB_ACTIVE: job sebelumnya gagal; gunakan Coba lagi untuk membuat job baru.');
+  const jobId = !regenerate && existingJob?.job_status==='QUEUED' ? String(existingJob.job_id) : crypto.randomUUID();
+  const requestId = regenerate ? `${logicalRequestId}-${jobId}` : logicalRequestId;
+  const filename = imageFilename(assetName, jobId);
 
   // Persistent Queue entry
-  if(!existingJob) await db`INSERT INTO image_jobs (
+  if(jobId !== existingJob?.job_id) await db`INSERT INTO image_jobs (
     job_id, logical_request_id, project_id, asset_id, asset_type, prompt_hash, full_prompt,
     requested_model, requested_aspect_ratio, requested_resolution, reference_manifest, job_status
   ) VALUES (
-    ${jobId}, ${logicalRequestId}, ${projectId}, ${assetId}, ${assetType}, ${promptHash}, ${prompt},
+    ${jobId}, ${requestId}, ${projectId}, ${assetId}, ${assetType}, ${promptHash}, ${prompt},
     ${FLOW_MODEL}, ${aspectRatio}, ${FLOW_RESOLUTION}, ${JSON.stringify(references)}, 'QUEUED'
   )`;
   console.info('[Vidoo] image job queued',jobId);
 
+  liveFlowProgress.set(jobId, 0);
   try {
     await db`UPDATE image_jobs SET job_status = 'SUBMITTED', submission_locked = 1, submission_attempts = 1 WHERE job_id = ${jobId}`;
 
@@ -705,45 +749,65 @@ async function generateImage(prompt: string, references: string[], aspectRatio: 
       stdout: 'pipe',
       stderr: 'pipe'
     });
-    pythonProcess.stdin.write(JSON.stringify({job_id:jobId,prompt,model:FLOW_MODEL,aspect_ratio:aspectRatio,resolution:FLOW_RESOLUTION,output_count:1,timeout:600,references}));
+    pythonProcess.stdin.write(JSON.stringify({job_id:jobId,prompt,model:FLOW_MODEL,aspect_ratio:aspectRatio,resolution:FLOW_RESOLUTION,output_count:1,timeout:600,references,task_name:taskFolder(taskName),asset_name:`${assetName}.png`}));
     pythonProcess.stdin.end();
 
     const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(pythonProcess.stdout).text(),
+      readFlowOutput(pythonProcess.stdout, jobId, progress => {
+        liveFlowProgress.set(jobId, Math.max(liveFlowProgress.get(jobId) ?? 0, progress));
+      }),
       new Response(pythonProcess.stderr).text(),
       pythonProcess.exited
     ]);
 
-    if (exitCode !== 0) {
-      const errMsg = (stderr.trim() || stdout.trim() || 'OMP Google Flow execution failed').slice(0,4000);
-      await db`UPDATE image_jobs SET job_status = 'FAILED', error_message = ${errMsg} WHERE job_id = ${jobId}`;
-      throw new Error(`OMP Google Flow error: ${errMsg}`);
-    }
+    const downloadedPath = parseFlowResult(stdout, stderr, exitCode, jobId);
+    const expectedPath = join(homedir(), 'Downloads', taskFolder(taskName), `${assetName}.png`);
+    if (resolve(downloadedPath) !== resolve(expectedPath))
+      throw new Error(`FLOW_OUTPUT_MISMATCH: hasil job ${jobId} harus berada di ${expectedPath}`);
+    if (!await Bun.file(downloadedPath).exists())
+      throw new Error(`FLOW_OUTPUT_MISSING: hasil job ${jobId} tidak ditemukan di ${downloadedPath}`);
 
-    const downloadedPath = stdout.split(/\r?\n/).pop()?.trim() || stdout.trim();
-    if (!downloadedPath || !await Bun.file(downloadedPath).exists()) {
-      throw new Error('Downloaded image file not found after OMP Google Flow execution.');
+    const imageBytes = await Bun.file(downloadedPath).arrayBuffer();
+    const digest = createHash('sha256').update(Buffer.from(imageBytes)).digest('hex');
+    const otherJobs = await db`SELECT output_path FROM image_jobs WHERE project_id = ${projectId} AND asset_id <> ${assetId} AND job_status = 'COMPLETED' AND output_path IS NOT NULL`;
+    for (const other of otherJobs) {
+      const otherFile = Bun.file(join(assetDir, String(other.output_path)));
+      if (!await otherFile.exists() || otherFile.size !== imageBytes.byteLength) continue;
+      const otherDigest = createHash('sha256').update(Buffer.from(await otherFile.arrayBuffer())).digest('hex');
+      if (otherDigest === digest) {
+        await unlink(downloadedPath).catch(() => {});
+        throw new Error('FLOW_DUPLICATE_IMAGE: hasil sama persis dengan asset lain; job tidak ditautkan ke UI. Coba lagi setelah kartu gambar baru muncul.');
+      }
     }
-
-    const filename = `${crypto.randomUUID()}.png`;
     const targetPath = join(assetDir, filename);
-    await Bun.write(targetPath, Bun.file(downloadedPath));
+    await Bun.write(targetPath, imageBytes);
 
-    await db`UPDATE image_jobs SET job_status = 'COMPLETED', output_path = ${filename}, completion_timestamp = CURRENT_TIMESTAMP WHERE job_id = ${jobId}`;
+    await db`UPDATE image_jobs SET job_status = 'COMPLETED', generation_progress = 100, output_path = ${filename}, completion_timestamp = CURRENT_TIMESTAMP WHERE job_id = ${jobId}`;
     return filename;
 
   } catch (error) {
     const errMsg = (error instanceof Error ? error.message : String(error)).slice(0,4000);
-    await db`UPDATE image_jobs SET job_status = 'FAILED', error_message = ${errMsg} WHERE job_id = ${jobId}`;
+    await db`UPDATE image_jobs SET job_status = 'FAILED', generation_progress = ${liveFlowProgress.get(jobId) ?? 0}, error_message = ${errMsg} WHERE job_id = ${jobId}`;
     throw error;
+  } finally {
+    liveFlowProgress.delete(jobId);
   }
 }
 
-async function executeAction(id: string, engineOverride?:'omp-google-flow') {
+async function executeAction(id: string, engineOverride?:'omp-google-flow', regenerate = false, expectedStatus: 'allowed' | 'queued' = 'allowed') {
+  const { promise: nextLock, resolve: releaseLock } = Promise.withResolvers<void>();
+  const currentLock = imageQueueLock;
+  imageQueueLock = nextLock;
+  await currentLock;
+  try {
   const [action] = await db`SELECT * FROM actions WHERE id = ${id}`;
-  if (!action || action.status !== 'allowed') return;
-  const claimed=await db`UPDATE actions SET status = 'running' WHERE id = ${id} AND status = 'allowed'`;
-  if(!claimed.affectedRows) return;
+  if (!action || action.status !== expectedStatus) {
+    return;
+  }
+  const claimed=await db`UPDATE actions SET status = 'running' WHERE id = ${id} AND status = ${expectedStatus}`;
+  if(!claimed.affectedRows) {
+    return;
+  }
   console.info('[Vidoo] image action claimed',id,action.kind,engineOverride||'configured');
   try {
     if (action.kind === 'video_manual') {
@@ -753,6 +817,10 @@ async function executeAction(id: string, engineOverride?:'omp-google-flow') {
     let prompt = '';
     const references: string[] = [];
     let assetType = 'master_image';
+    let assetName = '';
+    const [taskRow] = await db`SELECT title FROM tasks WHERE run_id = ${action.run_id} LIMIT 1`;
+    const taskName = taskRow?.title || `Run_${String(action.run_id).slice(0,8)}`;
+
     console.info('[Vidoo] image action loading asset',id);
     if (action.kind === 'master_image') {
       const [character] =
@@ -760,25 +828,29 @@ async function executeAction(id: string, engineOverride?:'omp-google-flow') {
       if (character) {
         prompt = character.image_prompt;
         assetType = 'MASTER_CHARACTER';
+        assetName = masterAssetName('CHAR', String(character.name), String(prompt));
       } else {
         const [property] = await db`SELECT * FROM properties WHERE id = ${action.target_id}`;
         if (property) {
           prompt = property.image_prompt;
           assetType = 'MASTER_PROPERTY';
+          assetName = masterAssetName('PROP', String(property.name), String(prompt));
         } else {
           const [location] = await db`SELECT * FROM locations WHERE id = ${action.target_id}`;
           if (location) {
             prompt = location.image_prompt;
             assetType = 'MASTER_LOCATION';
+            assetName = masterAssetName('LOC', String(location.name), String(prompt));
           }
         }
       }
     } else {
       const [shot] =
-        await db`SELECT * FROM shots WHERE id = ${action.target_id}`;
+        await db`SELECT s.*, e.number AS episode_number FROM shots s JOIN episodes e ON e.id = s.episode_id WHERE s.id = ${action.target_id}`;
       if (!shot) throw new Error('Shot not found');
       prompt = shot.image_prompt;
       assetType = 'STORYBOARD';
+      assetName = storyboardAssetName(Number(shot.episode_number), Number(shot.number), String(prompt));
       const masters = [
         ...await db`SELECT image_prompt, image_path FROM characters WHERE run_id = ${action.run_id}`,
         ...await db`SELECT image_prompt, image_path FROM properties WHERE run_id = ${action.run_id}`,
@@ -791,7 +863,8 @@ async function executeAction(id: string, engineOverride?:'omp-google-flow') {
       }
     }
     console.info('[Vidoo] image action asset ready',id,assetType,prompt.length);
-    const filename = await generateImage(prompt, references, '16:9', action.target_id, action.run_id, assetType, engineOverride);
+    if (!prompt || !assetName) throw new Error('Prompt atau mapping asset tidak ditemukan.');
+    const filename = await generateImage(prompt, references, '16:9', action.target_id, action.run_id, assetType, engineOverride, taskName, assetName, regenerate);
     if (action.kind === 'master_image') {
       const [character] = await db`SELECT * FROM characters WHERE id = ${action.target_id}`;
       if (character) {
@@ -814,6 +887,9 @@ async function executeAction(id: string, engineOverride?:'omp-google-flow') {
     const state=errorMsg.startsWith('IMAGE_JOB_ACTIVE:')?'allowed':'failed';
     await db`UPDATE actions SET status = ${state}, error_message = ${errorMsg} WHERE id = ${id}`;
   }
+  } finally {
+    releaseLock();
+  }
 }
 
 async function dispatchRunImages(runId:string) {
@@ -834,6 +910,8 @@ async function body(request: Request) {
 
 await migrate();
 await mkdir(assetDir, { recursive: true });
+await db`UPDATE actions SET status = 'failed', error_message = 'Job gambar terputus saat backend dimulai ulang. Kirim ulang dari tombol Coba lagi.' WHERE status IN ('queued', 'running') AND kind IN ('master_image', 'storyboard_image')`;
+await db`UPDATE image_jobs SET job_status = 'FAILED', error_message = 'Backend dimulai ulang sebelum hasil job dipastikan.' WHERE job_status IN ('QUEUED', 'WAITING_FOR_REFERENCES', 'SUBMITTING', 'SUBMITTED', 'GENERATING', 'CONFIGURING', 'UPLOADING_REFERENCES')`;
 await db`UPDATE runs r JOIN recovery_progress p ON p.run_id = r.id SET r.status = 'failed', r.error_message = p.root_cause WHERE r.status = 'planning' AND p.stage = 'Failed — Manual Review Required'`;
 const interruptedRuns=await db`SELECT r.id, r.brief, r.style, r.episode_count, p.stage, p.provider_resume_at FROM runs r LEFT JOIN recovery_progress p ON p.run_id = r.id WHERE r.status = 'planning'`;
 
@@ -865,8 +943,12 @@ Bun.serve({
     try {
       let response: Response;
       if (url.pathname === '/image-jobs' && request.method === 'GET') {
+        await db`UPDATE image_jobs SET job_status = 'FAILED', error_message = 'Job gambar melewati batas waktu.' WHERE job_status IN ('QUEUED', 'WAITING_FOR_REFERENCES', 'SUBMITTING', 'SUBMITTED', 'GENERATING', 'CONFIGURING', 'UPLOADING_REFERENCES') AND updated_at < NOW() - INTERVAL 16 MINUTE`;
         const rows = await db`SELECT * FROM image_jobs ORDER BY created_at DESC LIMIT 200`;
-        response = json(rows);
+        response = json(imageJobProgress(rows));
+      } else if (url.pathname === '/image-jobs/clear' && request.method === 'POST') {
+        await db`DELETE FROM image_jobs`;
+        response = json({ ok: true });
       } else if (url.pathname === '/health' && request.method === 'GET') {
         await db`SELECT 1`;
         // Run OMP flow health check
@@ -1169,7 +1251,7 @@ Bun.serve({
         const taskId = requestedTaskId || crypto.randomUUID();
         const title = brief.slice(0, 160);
         if (requestedTaskId)
-          await db`UPDATE tasks SET run_id = ${id}, title = ${title} WHERE id = ${taskId}`;
+          await db`UPDATE tasks SET run_id = ${id} WHERE id = ${taskId}`;
         else
           await db`INSERT INTO tasks (id, run_id, workspace_id, title) VALUES (${taskId}, ${id}, ${workspaceId}, ${title})`;
         void planRun(id, brief, selectedStyles, count);
@@ -1209,7 +1291,20 @@ Bun.serve({
       ) {
         const id = url.pathname.split('/')[2];
         await db`UPDATE runs SET status = 'failed', error_message = 'Proses dihentikan oleh pengguna.' WHERE id = ${id} AND status = 'planning'`;
-        await db`UPDATE actions SET status = 'denied', error_message = 'Dihentikan.' WHERE run_id = ${id} AND status = 'running'`;
+        await db`UPDATE actions SET status = 'denied', error_message = 'Dihentikan.' WHERE run_id = ${id} AND status IN ('queued', 'running')`;
+        response = json({ ok: true });
+      } else if (
+        /^\/image-jobs\/[a-f0-9-]+\/stop$/.test(url.pathname) &&
+        request.method === 'POST'
+      ) {
+        const jobId = url.pathname.split('/')[2];
+        await db`UPDATE image_jobs SET job_status = 'FAILED', error_message = 'Dihentikan oleh pengguna.' WHERE job_id = ${jobId} AND job_status IN ('QUEUED', 'SUBMITTING', 'SUBMITTED', 'GENERATING')`;
+        response = json({ ok: true });
+      } else if (
+        url.pathname === '/image-jobs/clear' &&
+        request.method === 'POST'
+      ) {
+        await db`DELETE FROM image_jobs`;
         response = json({ ok: true });
       } else if (
         /^\/runs\/[a-f0-9-]+$/.test(url.pathname) &&
@@ -1227,10 +1322,12 @@ Bun.serve({
         const [action]=await db`SELECT id, kind, status FROM actions WHERE id = ${id}`;
         if(!action) return json({error:'Aksi gambar tidak ditemukan.'},404);
         if(!['master_image','storyboard_image'].includes(String(action.kind))) return json({error:'Aksi ini bukan job gambar.'},400);
-        if(action.status==='failed') await db`UPDATE actions SET status = 'allowed', error_message = NULL WHERE id = ${id} AND status = 'failed'`;
-        else if(action.status!=='allowed') return json({error:'Aksi gambar tidak siap dikirim.'},409);
-        void executeAction(id,'omp-google-flow');
-        response=json({ok:true,provider:'omp-google-flow',status:'dispatching'},202);
+        if(!['allowed','failed','done'].includes(String(action.status))) return json({error:'Aksi gambar tidak siap dikirim.'},409);
+        const regenerate=action.status==='done'||action.status==='failed';
+        const queued = await db`UPDATE actions SET status = 'queued', error_message = NULL WHERE id = ${id} AND status = ${action.status}`;
+        if (!queued.affectedRows) return json({ error: 'Aksi gambar sudah dijadwalkan.' }, 409);
+        void executeAction(id, 'omp-google-flow', regenerate, 'queued').catch(error => console.error('[Vidoo] image dispatch failed', error));
+        response=json({ok:true,provider:'omp-google-flow',status:'queued'},202);
       } else if (
         /^\/actions\/[a-f0-9-]+$/.test(url.pathname) &&
         request.method === 'PATCH'
@@ -1246,7 +1343,7 @@ Bun.serve({
         if (action.status === 'allowed') void executeAction(id);
         response = json({ ok: true, status: action.status });
       } else if (
-        /^\/assets\/[a-f0-9-]+\.(png|jpg|jpeg)$/i.test(url.pathname) &&
+        /^\/assets\/[A-Za-z0-9_-]+\.(png|jpg|jpeg)$/i.test(url.pathname) &&
         request.method === 'GET'
       ) {
         const filename = url.pathname.split('/')[2];

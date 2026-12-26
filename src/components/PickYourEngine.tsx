@@ -9,6 +9,9 @@ import {
 } from 'lucide-react';
 import { api, ConfigRow } from '../lib/api';
 
+const engineSelectClass = 'w-full appearance-none bg-[#F9F9F8] border border-[#E5E7EB] rounded-xl pl-4 pr-12 py-2.5 text-xs font-medium text-[#171717] focus:outline-none focus:border-[#9CA3AF]';
+const engineChevronClass = 'absolute right-5 top-1/2 -translate-y-1/2 pointer-events-none text-[#6B7280]';
+
 interface PickYourEngineProps {
   onOpenWorkspaceModal: () => void;
 }
@@ -85,7 +88,7 @@ export const PickYourEngine: React.FC<PickYourEngineProps> = ({
               <select
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                className="w-full appearance-none bg-[#F9F9F8] border border-[#E5E7EB] rounded-xl pl-4 pr-12 py-2.5 text-xs font-medium text-[#171717] focus:outline-none focus:border-[#9CA3AF]"
+                className={engineSelectClass}
               >
                 {[...new Set([model, ...models])].filter(Boolean).map((id) => (
                   <option key={id} value={id}>
@@ -95,7 +98,8 @@ export const PickYourEngine: React.FC<PickYourEngineProps> = ({
               </select>
               <ChevronDown
                 size={15}
-                className="absolute right-5 top-1/2 -translate-y-1/2 pointer-events-none text-[#6B7280]"
+                className={engineChevronClass}
+                aria-hidden="true"
               />
             </div>
             <p className="text-[11px] text-[#6B7280]">
@@ -107,11 +111,17 @@ export const PickYourEngine: React.FC<PickYourEngineProps> = ({
               <ImageIcon size={15} className="text-emerald-600" />
               Image Generation Engine
             </label>
-            <select value={imageEngine} onChange={(event)=>setImageEngine(event.target.value as 'hermes'|'omp-google-flow')}
-              className="w-full bg-[#F9F9F8] border border-[#E5E7EB] rounded-xl px-3 py-2.5 text-xs font-medium">
-              <option value="omp-google-flow">Flow Agent · Google Flow via CDP</option>
-              <option value="hermes">ChatGPT via Hermes</option>
-            </select>
+            <div className="relative">
+              <select
+                value={imageEngine}
+                onChange={(event) => setImageEngine(event.target.value as 'hermes' | 'omp-google-flow')}
+                className={engineSelectClass}
+              >
+                <option value="omp-google-flow">Flow Agent · Google Flow via CDP</option>
+                <option value="hermes">ChatGPT via Hermes</option>
+              </select>
+              <ChevronDown size={15} className={engineChevronClass} aria-hidden="true" />
+            </div>
             <p className="text-[11px] text-[#6B7280]">Dipakai saat job gambar master dan storyboard dikirim.</p>
           </div>
           <div className="space-y-1.5">

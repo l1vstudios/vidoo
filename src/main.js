@@ -9,11 +9,14 @@ import { mkdirSync } from 'node:fs';
 // IPC for downloading images with custom folder and filename
 ipcMain.handle('download-image', async (event, { url, defaultFolder, defaultFilename }) => {
   try {
+    const folder = String(defaultFolder || 'Vidoo_Task').replace(/[^\p{L}\p{N} _-]+/gu, '_').trim().slice(0, 80) || 'Vidoo_Task';
+    const filename = path.basename(String(defaultFilename || 'image.png'));
     const defaultPath = path.join(
       app.getPath('downloads'),
-      defaultFolder || 'VidooAssets',
-      defaultFilename || 'image.png',
+      folder,
+      filename,
     );
+    mkdirSync(path.dirname(defaultPath), { recursive: true });
     const result = await dialog.showSaveDialog({
       title: 'Simpan Gambar',
       defaultPath,
