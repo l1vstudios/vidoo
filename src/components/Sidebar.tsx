@@ -12,6 +12,7 @@ import {
   PackageOpen,
   Code2,
   Edit2,
+  Activity,
 } from 'lucide-react';
 import { TaskItem, ProjectItem } from '../types';
 
@@ -65,6 +66,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const navItems = [
     { id: 'task', label: 'Task', icon: PlusCircle },
+    { id: 'flow-monitor', label: 'Flow Job Monitor', icon: Activity },
     { id: 'channels', label: 'Api Key', icon: Key },
     { id: 'vidoo-api', label: 'Vidoo Api', icon: Code2 },
     { id: 'pricing', label: 'Pricing', icon: LayoutGrid },

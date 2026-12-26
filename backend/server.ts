@@ -379,6 +379,7 @@ async function executeAction(id: string) {
     }
     let prompt = '';
     const references: string[] = [];
+    let assetType = 'master_image';
     if (action.kind === 'master_image') {
       const [character] =
         await db`SELECT * FROM characters WHERE id = ${action.target_id}`;
@@ -387,6 +388,7 @@ async function executeAction(id: string) {
       const [shot] =
         await db`SELECT * FROM shots WHERE id = ${action.target_id}`;
       prompt = shot.image_prompt;
+      assetType = 'STORYBOARD';
       const characters =
         await db`SELECT image_path FROM characters WHERE run_id = ${action.run_id} AND image_path IS NOT NULL`;
       for (const character of characters) {
@@ -448,7 +450,10 @@ Bun.serve({
     }
     try {
       let response: Response;
-      if (url.pathname === '/health' && request.method === 'GET') {
+      if (url.pathname === '/image-jobs' && request.method === 'GET') {
+        const rows = await db`SELECT * FROM image_jobs ORDER BY created_at DESC LIMIT 200`;
+        response = json(rows);
+      } else if (url.pathname === '/health' && request.method === 'GET') {
         await db`SELECT 1`;
         response = json({ ok: true, database: 'vidoo', promptCompiler: 'structured-v5-self-healing', autoImages });
       } else if (url.pathname === '/styles' && request.method === 'GET') {
@@ -484,7 +489,8 @@ Bun.serve({
         const cipher = input.apiKey
           ? await encrypt(input.apiKey.trim())
           : (await config()).omniroute_key_ciphertext;
-        await db`UPDATE settings SET omniroute_base_url = ${input.baseUrl.trim()}, omniroute_key_ciphertext = ${cipher}, scripting_model = ${input.scriptingModel.trim()}, image_engine = 'hermes', video_engine = 'omni_manual' WHERE id = 1`;
+        const imageEngine = typeof input.imageEngine === 'string' && input.imageEngine ? input.imageEngine.trim() : 'omp-google-flow';
+        await db`UPDATE settings SET omniroute_base_url = ${input.baseUrl.trim()}, omniroute_key_ciphertext = ${cipher}, scripting_model = ${input.scriptingModel.trim()}, image_engine = ${imageEngine}, video_engine = 'omni_manual' WHERE id = 1`;
         response = json({ ok: true });
       } else if (url.pathname === '/config/test' && request.method === 'POST') {
         const row = await config();

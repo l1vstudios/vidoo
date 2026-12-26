@@ -3,7 +3,7 @@ CREATE TABLE IF NOT EXISTS settings (
   omniroute_base_url VARCHAR(500) NOT NULL DEFAULT '',
   omniroute_key_ciphertext TEXT NULL,
   scripting_model VARCHAR(160) NOT NULL DEFAULT 'antigravity/gemini-3-flash',
-  image_engine VARCHAR(40) NOT NULL DEFAULT 'hermes',
+  image_engine VARCHAR(40) NOT NULL DEFAULT 'omp-google-flow',
   video_engine VARCHAR(40) NOT NULL DEFAULT 'omni_manual',
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
@@ -96,4 +96,35 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX (task_id),
   CONSTRAINT fk_chat_task FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS image_jobs (
+  job_id CHAR(36) PRIMARY KEY,
+  logical_request_id VARCHAR(120) NOT NULL,
+  project_id CHAR(36) NOT NULL,
+  asset_id CHAR(36) NOT NULL,
+  asset_type VARCHAR(32) NOT NULL,
+  prompt_hash VARCHAR(64) NOT NULL,
+  full_prompt TEXT NOT NULL,
+  requested_model VARCHAR(100) NOT NULL DEFAULT 'Nano Banana 2.1',
+  requested_aspect_ratio VARCHAR(20) NOT NULL DEFAULT '16:9',
+  requested_resolution VARCHAR(20) NOT NULL DEFAULT '1K',
+  output_count INT NOT NULL DEFAULT 1,
+  reference_manifest TEXT NULL,
+  verified_settings TEXT NULL,
+  job_status VARCHAR(32) NOT NULL DEFAULT 'QUEUED',
+  generation_progress INT NOT NULL DEFAULT 0,
+  submission_attempts INT NOT NULL DEFAULT 0,
+  submission_locked INT NOT NULL DEFAULT 0,
+  generation_card_identifier VARCHAR(120) NULL,
+  output_path VARCHAR(500) NULL,
+  output_dimensions VARCHAR(50) NULL,
+  actual_image_format VARCHAR(20) NULL,
+  error_code VARCHAR(50) NULL,
+  error_message TEXT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  completion_timestamp TIMESTAMP NULL,
+  INDEX (project_id, asset_id),
+  INDEX (job_status)
 );
