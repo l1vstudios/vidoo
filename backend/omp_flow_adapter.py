@@ -9,9 +9,9 @@ from pathlib import Path
 
 SKILL_ROOT = os.path.expanduser("~/.omp/agent/skills/google-flow-automation")
 EXECUTOR_PATH = os.path.join(SKILL_ROOT, "executor.py")
-DEFAULT_DB_PATH = os.path.join(SKILL_ROOT, "jobs.sqlite")
+DEFAULT_DB_PATH = os.environ.get("FLOW_DB_PATH", os.path.join(SKILL_ROOT, "jobs.sqlite"))
 
-def run_omp_flow(job_id, prompt, model="Nano Banana 2.1", aspect_ratio="16:9", resolution="1K", output_count=1, timeout=600, references=None, dry_run=False):
+def run_omp_flow(job_id, prompt, model="Nano Banana 3", aspect_ratio="16:9", resolution="Standard", output_count=1, timeout=600, references=None, dry_run=False):
     """
     Executes an image generation job via the OMP Google Flow deterministic executor.
     Respects hard single-submission invariants and reference manifests.
@@ -37,6 +37,8 @@ def run_omp_flow(job_id, prompt, model="Nano Banana 2.1", aspect_ratio="16:9", r
             "--aspect-ratio", aspect_ratio,
             "--resolution", resolution,
             "--output-count", str(output_count),
+            "--output-directory", os.path.expanduser("~/Downloads"),
+            "--output-filename", f"{job_id}.png",
             "--timeout", str(timeout)
         ]
 
@@ -111,8 +113,15 @@ def health_check():
         "skill_root_exists": os.path.exists(SKILL_ROOT),
         "executor_exists": os.path.exists(EXECUTOR_PATH),
         "sqlite_accessible": os.path.exists(DEFAULT_DB_PATH) or os.access(SKILL_ROOT, os.W_OK),
-        "cdp_connectivity": False
+        "cdp_connectivity": False,
+        "playwright_available": False
     }
+
+    try:
+        import playwright.async_api
+        checks["playwright_available"] = True
+    except ImportError:
+        pass
 
     try:
         import urllib.request
@@ -121,9 +130,13 @@ def health_check():
     except:
         checks["cdp_connectivity"] = False
 
-    ok = all([checks["skill_root_exists"], checks["executor_exists"]])
+    ok = all(checks.values())
     return {
         "ok": ok,
         "checks": checks,
         "error": None if ok else "OMP Google Flow skill or executor missing."
     }
+
+if __name__ == "__main__":
+    request = json.load(sys.stdin)
+    print(run_omp_flow(**request))

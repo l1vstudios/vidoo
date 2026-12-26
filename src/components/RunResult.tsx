@@ -13,6 +13,40 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
   const [message, setMessage] = useState('');
   const [modalPrompt, setModalPrompt] = useState<{ title: string; text: string } | null>(null);
   const [stopping, setStopping] = useState(false);
+  const [resuming, setResuming] = useState(false);
+  const [dispatchingImages, setDispatchingImages] = useState(false);
+
+  async function dispatchImages() {
+    setDispatchingImages(true);
+    setMessage('');
+    try {
+      await api(`/runs/${run.id}/images/dispatch`,{method:'POST'});
+      setMessage('Job gambar dikirim bertahap ke Flow Agent. Master diproses sebelum storyboard.');
+      onRefresh();
+    } catch(e) {setMessage(e instanceof Error?e.message:'Gagal mengirim job gambar.');}
+    finally {setDispatchingImages(false);}
+  }
+
+  async function dispatchImage(action:ActionRow) {
+    setBusy(action.id);
+    setMessage('');
+    try {
+      await api(`/actions/${action.id}/dispatch-image`,{method:'POST'});
+      onRefresh();
+    } catch(e) {setMessage(e instanceof Error?e.message:'Gagal mengirim job gambar.');}
+    finally {setBusy(null);}
+  }
+
+  async function handleResume() {
+    setResuming(true);
+    setMessage('');
+    try {
+      await api(`/runs/${run.id}/resume`, {method:'POST'});
+      onRefresh();
+    } catch(e) {
+      setMessage(e instanceof Error?e.message:'Gagal melanjutkan proyek.');
+    } finally {setResuming(false);}
+  }
 
   async function handleStop() {
     setStopping(true);
@@ -94,86 +128,54 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
         <span className="text-[10px] text-[#6B7280]">
           {label}: {action.status === 'running' ? 'proses' : action.status}
         </span>
-        {(action.status === 'pending' || action.status === 'failed') && (
-          <>
-            <button
-              onClick={() => decision(action, 'allow')}
-              disabled={busy === action.id}
-              className="px-2 py-1 rounded-md bg-[#171717] text-white text-[10px] flex items-center gap-1"
-            >
-              <Check size={11} />
-              Allow
-            </button>
-            <button
-              onClick={() => decision(action, 'deny')}
-              disabled={busy === action.id}
-              className="px-2 py-1 rounded-md border border-[#E5E7EB] text-[10px] flex items-center gap-1"
-            >
-              <X size={11} />
-              Deny
-            </button>
-          </>
-        )}
         {action.status === 'running' && (
           <LoaderCircle size={13} className="animate-spin" />
         )}
-        {(action.status === 'done' || action.status === 'allowed') && (
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <button
-              onClick={() => copyPrompt(prompt, action.id)}
-              className="px-2 py-1 rounded-md border border-[#E5E7EB] text-[10px] flex items-center gap-1"
-            >
-              <Copy size={11} />
-              {copied === action.id ? 'Copied' : 'Copy prompt'}
-            </button>
-            <button
-              onClick={() => setModalPrompt({ title: `${label} (${action.status})`, text: prompt })}
-              className="px-2 py-1 rounded-md border border-[#E5E7EB] text-[10px] flex items-center gap-1 bg-white hover:bg-[#F9F9F8]"
-            >
-              <Eye size={11} />
-              Lihat prompt
-            </button>
-            {action.kind === 'master_image' && run.characters.find(c => c.id === action.target_id)?.image_path && (() => {
-              const char = run.characters.find(c => c.id === action.target_id)!;
-              const imgUrl = imageUrl(char.image_path!);
-              const defaultName = `CHAR_${char.name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_01.png`;
-              return (
-                <button
-                  onClick={() => handleDownloadImage(imgUrl, 'VidooMasterKarakter', defaultName)}
-                  className="px-2 py-1 rounded-md bg-[#171717] text-white text-[10px] flex items-center gap-1 cursor-pointer"
-                >
-                  <Download size={11} />
-                  Unduh Gambar
-                </button>
-              );
-            })()}
-            {action.kind === 'storyboard_image' && (() => {
-              const shotObj = run.episodes.flatMap(e => e.shots).find(s => s.id === action.target_id);
-              if (!shotObj || !shotObj.image_path) return null;
-              return null; // Download button moved below image in left column
-            })()}
-          </div>
-        )}
-        {action.status === 'failed' && (
-          <div className="flex items-center gap-1.5 flex-wrap w-full mt-1">
-            <span className="text-[10px] text-red-600 block w-full">
-              {action.error_message || 'Gagal generate.'}
-            </span>
-            <button
-              onClick={() => copyPrompt(prompt, action.id)}
-              className="px-2 py-1 rounded-md border border-[#E5E7EB] text-[10px] flex items-center gap-1 bg-white"
-            >
-              <Copy size={11} />
-              {copied === action.id ? 'Copied' : 'Copy prompt manual'}
-            </button>
-            <button
-              onClick={() => setModalPrompt({ title: `${label} (Manual Prompt)`, text: prompt })}
-              className="px-2 py-1 rounded-md border border-[#E5E7EB] text-[10px] flex items-center gap-1 bg-white"
-            >
-              <Eye size={11} />
-              Lihat prompt
-            </button>
-          </div>
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            onClick={() => copyPrompt(prompt, action.id)}
+            className="px-2 py-1 rounded-md border border-[#E5E7EB] text-[10px] flex items-center gap-1 bg-white hover:bg-[#F9F9F8]"
+          >
+            <Copy size={11} />
+            {copied === action.id ? 'Copied' : 'Copy prompt'}
+          </button>
+          <button
+            onClick={() => setModalPrompt({ title: `${label} (${action.status})`, text: prompt })}
+            className="px-2 py-1 rounded-md border border-[#E5E7EB] text-[10px] flex items-center gap-1 bg-white hover:bg-[#F9F9F8]"
+          >
+            <Eye size={11} />
+            Lihat prompt
+          </button>
+          {['master_image','storyboard_image'].includes(action.kind)&&['allowed','failed'].includes(action.status)&&
+            <button onClick={()=>dispatchImage(action)} disabled={busy===action.id}
+              className="px-2 py-1 rounded-md bg-[#171717] text-white text-[10px] disabled:opacity-50">
+              {busy===action.id?'Mengirim…':action.status==='failed'?'Coba lagi via Flow Agent':'Kirim ke Flow Agent'}
+            </button>}
+          {action.kind === 'master_image' && (() => {
+            const targetChar = run.characters?.find(c => c.id === action.target_id);
+            const targetProp = run.properties?.find(p => p.id === action.target_id);
+            const targetLoc = run.locations?.find(l => l.id === action.target_id);
+            const item = targetChar || targetProp || targetLoc;
+            if (!item || !item.image_path) return null;
+            const imgUrl = imageUrl(item.image_path);
+            const prefix = targetChar ? 'CHAR' : targetProp ? 'PROP' : 'LOC';
+            const defaultName = `${prefix}_${item.name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_01.png`;
+            const folder = targetChar ? 'VidooMasterKarakter' : targetProp ? 'VidooMasterProperti' : 'VidooMasterLokasi';
+            return (
+              <button
+                onClick={() => handleDownloadImage(imgUrl, folder, defaultName)}
+                className="px-2 py-1 rounded-md bg-[#171717] text-white text-[10px] flex items-center gap-1 cursor-pointer"
+              >
+                <Download size={11} />
+                Unduh Gambar
+              </button>
+            );
+          })()}
+        </div>
+        {action.status === 'failed' && action.error_message && (
+          <span className="text-[10px] text-red-600 block w-full">
+            {action.error_message}
+          </span>
         )}
       </div>
     );
@@ -221,7 +223,7 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
         )}
         {run.episodes.length > 0 && (
           <h3 className="text-lg font-bold pt-2">
-            Struktur Episode (60 detik per episode):
+            Struktur Episode (56 detik per episode):
           </h3>
         )}
       </div>
@@ -238,6 +240,29 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
         <p className="text-[11px] text-[#6B7280]">
           Lensa: {run.style.split(',').join(' · ')}
         </p>
+        {run.recovery && <div className="rounded-lg bg-[#F3F4F6] p-3 text-xs space-y-1" aria-live="polite">
+          <div>Episode {run.recovery.episode_number}, shot {run.recovery.shot_number} · {run.recovery.stage}</div>
+          <div>{run.episodes.reduce((total,episode)=>total+episode.shots.length,0)} shot tervalidasi · percobaan {run.recovery.attempt}</div>
+          {run.recovery.stage==='Waiting for Provider' && <div>Percobaan ulang provider: {run.recovery.provider_retries}/2</div>}
+          <div>Checkpoint tersimpan: {run.recovery.checkpointCount}</div>
+          {run.recovery.strategy && <div>Strategi: {run.recovery.strategy}</div>}
+          {run.recovery.root_cause && <div>Penyebab: {run.recovery.root_cause}</div>}
+          {run.recovery.resolvedErrors.length>0 && <div>Kesalahan teratasi: {run.recovery.resolvedErrors.join(', ')}</div>}
+          {run.recovery.remainingErrors.length>0 && <div>Masih perlu diperbaiki: {run.recovery.remainingErrors.join(', ')}</div>}
+        </div>}
+        {run.resumeAvailable && <button onClick={handleResume} disabled={resuming}
+          className="px-3 py-1 rounded-lg bg-[#171717] text-white disabled:opacity-50">
+          {resuming?'Melanjutkan…':'Resume / Auto Repair'}
+        </button>}
+        <div className="text-[11px] text-[#6B7280]">
+          Provider gambar tersimpan: {run.imageEngine==='hermes'?'Hermes':'Flow Agent / Google Flow'} ·
+          Otomatis: {run.autoImages?'aktif':'nonaktif'} · Job CDP: {run.imageJobCount||0}
+        </div>
+        {run.actions.some(action=>['master_image','storyboard_image'].includes(action.kind)&&action.status==='allowed')&&
+          <button onClick={dispatchImages} disabled={dispatchingImages}
+            className="px-3 py-1 rounded-lg bg-emerald-700 text-white disabled:opacity-50">
+            {dispatchingImages?'Mengirim…':'Kirim semua gambar tertunda ke Flow Agent'}
+          </button>}
         {run.status === 'planning' && (
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-[#6B7280]">
@@ -288,6 +313,66 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
           </div>
         </div>
       )}
+
+      {run.properties && run.properties.length > 0 && (
+        <div className="rounded-2xl border border-[#E5E7EB] overflow-hidden">
+          <h3 className="font-semibold px-4 py-3 bg-[#F9F9F8]">
+            Master Properti
+          </h3>
+          <div className="divide-y divide-[#E5E7EB]">
+            {run.properties.map((prop) => (
+              <div key={prop.id} className="p-3 flex gap-3">
+                {prop.image_path && (
+                  <img
+                    src={imageUrl(prop.image_path)}
+                    alt={prop.name}
+                    className="w-16 h-20 object-cover rounded-lg"
+                  />
+                )}
+                <div className="min-w-0 flex-1 space-y-1">
+                  <strong>{prop.name}</strong>
+                  <p className="text-[#4B5563]">{prop.description}</p>
+                  {controls(
+                    findAction(prop.id, 'master_image'),
+                    prop.image_prompt,
+                    'Gambar master',
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {run.locations && run.locations.length > 0 && (
+        <div className="rounded-2xl border border-[#E5E7EB] overflow-hidden">
+          <h3 className="font-semibold px-4 py-3 bg-[#F9F9F8]">
+            Master Lokasi
+          </h3>
+          <div className="divide-y divide-[#E5E7EB]">
+            {run.locations.map((loc) => (
+              <div key={loc.id} className="p-3 flex gap-3">
+                {loc.image_path && (
+                  <img
+                    src={imageUrl(loc.image_path)}
+                    alt={loc.name}
+                    className="w-16 h-20 object-cover rounded-lg"
+                  />
+                )}
+                <div className="min-w-0 flex-1 space-y-1">
+                  <strong>{loc.name}</strong>
+                  <p className="text-[#4B5563]">{loc.description}</p>
+                  {controls(
+                    findAction(loc.id, 'master_image'),
+                    loc.image_prompt,
+                    'Gambar master',
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       {run.episodes.map((episode) => (
         <div
           key={episode.id}
@@ -295,7 +380,7 @@ export const RunResult: React.FC<Props> = ({ run, onRefresh }) => {
         >
           <div className="px-4 py-3 bg-[#F9F9F8]">
             <h3 className="font-semibold">
-              Episode {episode.number} · {episode.title} · 60 detik
+              Episode {episode.number} · {episode.title} · {episode.shots.reduce((total,shot)=>total+shot.duration_seconds,0)} detik tervalidasi
             </h3>
             <p className="text-[#6B7280] mt-1">{episode.summary}</p>
           </div>

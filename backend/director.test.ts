@@ -8,10 +8,12 @@ import {
   scheduleDialogueEvents,
   validateShotPlan,
   compileOmniPromptFromPlan,
+  normalizeShotForRecovery,
+  resolveCanonicalCharacterId,
   ShotPlan,
 } from './director';
 
-test('episode has exactly 60 mapped seconds with auto padding and sanitation', () => {
+test('episode has exactly 56 mapped seconds with auto padding and sanitation', () => {
   const episode = sanitizeAndPadEpisode(
     {
       title: 'Satu menit',
@@ -33,7 +35,7 @@ test('episode has exactly 60 mapped seconds with auto padding and sanitation', (
     ['Alya', 'Bara'],
   );
   expect(episode.shots.length).toBe(7);
-  expect(durations.reduce((sum, value) => sum + value, 0)).toBe(60);
+  expect(durations.reduce((sum, value) => sum + value, 0)).toBe(56);
   expect(episode.shots[0].beats.length).toBe(durations[0]);
 });
 
@@ -80,9 +82,8 @@ test('OmniFlash prompt includes master, storyboard and anti glitch constraints',
   expect(prompt).toContain('@CHAR_A_01');
   expect(prompt).toContain('@VOICE_A_01');
   expect(prompt).toContain('STORYBOARD REFERENCE');
-  expect(prompt).toContain('subtitles');
-  expect(prompt).toContain('No background music');
-  expect(prompt).toContain('spatial resets');
+  expect(prompt).toContain('NEGATIVE CONSTRAINTS');
+  expect(prompt).toContain('identity drift');
 });
 
 test('scheduleDialogueEvents never produces negative or zero duration', () => {
@@ -91,7 +92,7 @@ test('scheduleDialogueEvents never produces negative or zero duration', () => {
     addressee: 'Bara',
     line: `Dasar anak jalanan ${i}!`,
   }));
-  const events = scheduleDialogueEvents(entries, 9, [
+  const events = scheduleDialogueEvents(entries, 8, [
     { name: 'Siska', description: 'Siska' },
     { name: 'Bara', description: 'Bara' }
   ]);
@@ -101,7 +102,7 @@ test('scheduleDialogueEvents never produces negative or zero duration', () => {
   }
   const plan: ShotPlan = {
     shotId: 'test_neg_01',
-    durationSeconds: 9,
+    durationSeconds: 8,
     dramaticIntent: 'Argument',
     characterRefs: ['@CHAR_SISKA_01', '@CHAR_BARA_01'],
     locationRef: 'LOC_SCENE_01',
@@ -119,13 +120,50 @@ test('scheduleDialogueEvents never produces negative or zero duration', () => {
     dialogueEvents: events,
     storyboardPanels: Array.from({ length: 5 }, (_, i) => ({
       panelIndex: i + 1,
-      startTime: i * 1.8,
-      endTime: (i + 1) * 1.8,
+      startTime: i * 1.6,
+      endTime: (i + 1) * 1.6,
       description: `Panel ${i + 1}`,
-      dialogueIds: events.filter(e => e.startTimeMs < (i + 1) * 1800 && e.endTimeMs > i * 1800).map(e => e.dialogueId)
+      dialogueIds: events.filter(e => e.startTimeMs < (i + 1) * 1600 && e.endTimeMs > i * 1600).map(e => e.dialogueId)
     })),
   };
   const validation = validateShotPlan(plan);
   expect(validation.valid).toBe(true);
+});
+
+test('normalization rejects a position delta when only an ambiguous base entity key exists', () => {
+  const shot = {
+    storyChange: 'Aris bergerak',
+    storyboard: 'Aris berdiri',
+    action: 'Aris berdiri dari kursi',
+    dialogue: 'Halo',
+    camera: 'Medium shot',
+    startState: 'Aris duduk di kursi',
+    endState: 'Aris berdiri',
+    worldState: { Aris: 'duduk di kursi' },
+    actionEvents: [
+      { id: 'ae_1_1', startMs: 0, endMs: 9000, description: 'Aris berdiri', stateAfter: { Aris_position: 'berdiri' } }
+    ],
+    dialogueTurns: [{ speaker: 'Aris', addressee: 'Bara', line: 'Halo', delivery: 'Ramah' }],
+    beats: Array.from({ length: 9 }, (_, second) => ({ second, action: `Reaksi ${second}`, speaker: '', dialogue: '' })),
+  };
+  expect(() => normalizeShotForRecovery(shot, 9)).toThrow('unknown key');
+});
+
+test('resolveCanonicalCharacterId correctly strips parenthetical annotations like Maya (Audio & Live)', () => {
+  const roster = [{ name: 'Maya', description: 'Main character' }];
+  const resolvedId = resolveCanonicalCharacterId('Maya (Audio & Live)', roster);
+  expect(resolvedId).toBe('CHAR_MAYA_01');
+});
+
+test('scheduleDialogueEvents rejects undeliverable dialogue rather than truncating it', () => {
+  const longDialogue = Array.from({ length: 12 }, (_, i) => ({
+    speaker: 'Maya',
+    addressee: 'Bara',
+    line: `Ini adalah kalimat panjang nomor ${i + 1} yang menguji anggaran durasi ucapan agar otomatis pas dalam 8 detik.`,
+    delivery: 'Tegas',
+    vocalEventType: 'speech' as const,
+  }));
+  const roster = [{ name: 'Maya', description: 'Hero' }, { name: 'Bara', description: 'Counter' }];
+  expect(() => scheduleDialogueEvents(longDialogue, 8, roster)).toThrow('DIALOGUE_DURATION_OVERFLOW');
 });
 

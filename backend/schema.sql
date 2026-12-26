@@ -46,15 +46,64 @@ CREATE TABLE IF NOT EXISTS characters (
   INDEX (run_id),
   CONSTRAINT fk_character_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS properties (
+  id CHAR(36) PRIMARY KEY,
+  run_id CHAR(36) NOT NULL,
+  name VARCHAR(120) NOT NULL,
+  description TEXT NOT NULL,
+  image_prompt TEXT NOT NULL,
+  image_path VARCHAR(500) NULL,
+  INDEX (run_id),
+  CONSTRAINT fk_property_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS locations (
+  id CHAR(36) PRIMARY KEY,
+  run_id CHAR(36) NOT NULL,
+  name VARCHAR(120) NOT NULL,
+  description TEXT NOT NULL,
+  image_prompt TEXT NOT NULL,
+  image_path VARCHAR(500) NULL,
+  INDEX (run_id),
+  CONSTRAINT fk_location_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS episodes (
   id CHAR(36) PRIMARY KEY,
   run_id CHAR(36) NOT NULL,
   number SMALLINT UNSIGNED NOT NULL,
   title VARCHAR(200) NOT NULL,
   summary TEXT NOT NULL,
-  duration_seconds SMALLINT UNSIGNED NOT NULL DEFAULT 60,
+  duration_seconds SMALLINT UNSIGNED NOT NULL DEFAULT 56,
   UNIQUE KEY (run_id, number),
   CONSTRAINT fk_episode_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS planning_context (
+  run_id CHAR(36) PRIMARY KEY,
+  bible_json LONGTEXT NOT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_context_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS recovery_progress (
+  run_id CHAR(36) PRIMARY KEY,
+  episode_number SMALLINT UNSIGNED NOT NULL DEFAULT 1,
+  shot_number TINYINT UNSIGNED NOT NULL DEFAULT 1,
+  stage VARCHAR(48) NOT NULL DEFAULT 'Planning',
+  attempt SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  provider_retries SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  provider_resume_at BIGINT UNSIGNED NULL,
+  root_cause TEXT NULL,
+  strategy VARCHAR(100) NULL,
+  history_json LONGTEXT NOT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_progress_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS episode_drafts (
+  run_id CHAR(36) NOT NULL,
+  number SMALLINT UNSIGNED NOT NULL,
+  draft_json LONGTEXT NOT NULL,
+  PRIMARY KEY (run_id, number),
+  CONSTRAINT fk_draft_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS shots (
   id CHAR(36) PRIMARY KEY,
@@ -74,6 +123,13 @@ CREATE TABLE IF NOT EXISTS shots (
   image_path VARCHAR(500) NULL,
   UNIQUE KEY (episode_id, number),
   CONSTRAINT fk_shot_episode FOREIGN KEY (episode_id) REFERENCES episodes(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS shot_checkpoints (
+  shot_id CHAR(36) PRIMARY KEY,
+  draft_json LONGTEXT NOT NULL,
+  plan_json LONGTEXT NOT NULL,
+  recovery_json LONGTEXT NOT NULL,
+  CONSTRAINT fk_checkpoint_shot FOREIGN KEY (shot_id) REFERENCES shots(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS actions (
   id CHAR(36) PRIMARY KEY,

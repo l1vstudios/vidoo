@@ -18,6 +18,7 @@ export const PickYourEngine: React.FC<PickYourEngineProps> = ({
 }) => {
   const [model, setModel] = useState('antigravity/gemini-3-flash');
   const [baseUrl, setBaseUrl] = useState('');
+  const [imageEngine, setImageEngine] = useState<'hermes'|'omp-google-flow'>('omp-google-flow');
   const [models, setModels] = useState<string[]>([]);
   const [message, setMessage] = useState('');
 
@@ -26,6 +27,7 @@ export const PickYourEngine: React.FC<PickYourEngineProps> = ({
       .then((config) => {
         setModel(config.scriptingModel);
         setBaseUrl(config.baseUrl);
+        setImageEngine(config.imageEngine === 'hermes' ? 'hermes' : 'omp-google-flow');
         if (config.hasKey && config.baseUrl)
           api<{ models: string[] }>('/config/models')
             .then((result) => setModels(result.models))
@@ -38,7 +40,7 @@ export const PickYourEngine: React.FC<PickYourEngineProps> = ({
     try {
       await api('/config', {
         method: 'PUT',
-        body: JSON.stringify({ baseUrl, scriptingModel: model }),
+        body: JSON.stringify({ baseUrl, scriptingModel: model, imageEngine }),
       });
       setMessage('Engine tersimpan.');
     } catch (error) {
@@ -69,7 +71,7 @@ export const PickYourEngine: React.FC<PickYourEngineProps> = ({
             Pipeline Provider Selection
           </h2>
           <p className="text-xs text-[#6B7280]">
-            Pilih model skrip OmniRoute, gambar ChatGPT via Hermes, dan prompt
+            Pilih model skrip OmniRoute, provider gambar, dan prompt
             video OmniFlash manual.
           </p>
         </div>
@@ -105,9 +107,12 @@ export const PickYourEngine: React.FC<PickYourEngineProps> = ({
               <ImageIcon size={15} className="text-emerald-600" />
               Image Generation Engine
             </label>
-            <div className="w-full bg-[#F9F9F8] border border-[#E5E7EB] rounded-xl px-3 py-2.5 text-xs font-medium">
-              ChatGPT via Hermes · master & storyboard
-            </div>
+            <select value={imageEngine} onChange={(event)=>setImageEngine(event.target.value as 'hermes'|'omp-google-flow')}
+              className="w-full bg-[#F9F9F8] border border-[#E5E7EB] rounded-xl px-3 py-2.5 text-xs font-medium">
+              <option value="omp-google-flow">Flow Agent · Google Flow via CDP</option>
+              <option value="hermes">ChatGPT via Hermes</option>
+            </select>
+            <p className="text-[11px] text-[#6B7280]">Dipakai saat job gambar master dan storyboard dikirim.</p>
           </div>
           <div className="space-y-1.5">
             <label className="flex items-center gap-2 text-xs font-semibold text-[#171717]">

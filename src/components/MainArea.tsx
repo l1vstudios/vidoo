@@ -87,9 +87,6 @@ export const MainArea: React.FC<MainAreaProps> = ({
   const [run, setRun] = useState<RunRow | null>(null);
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
-  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
-  const [jumpBottom, setJumpBottom] = useState(160);
-
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const resultScrollRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
@@ -140,33 +137,7 @@ export const MainArea: React.FC<MainAreaProps> = ({
     return () => window.clearInterval(timer);
   }, [activeRunId]);
 
-  const updateJumpButton = () => {
-    const area = resultScrollRef.current;
-    setShowJumpToBottom(
-      Boolean(
-        area && area.scrollHeight - area.scrollTop - area.clientHeight > 96,
-      ),
-    );
-  };
-
-  useEffect(() => {
-    const frame = window.requestAnimationFrame(updateJumpButton);
-    return () => window.cancelAnimationFrame(frame);
-  }, [activeRunId, run]);
-
-  useEffect(() => {
-    if (!activeRunId || !composerRef.current) return;
-    const observer = new ResizeObserver(() => {
-      setJumpBottom((composerRef.current?.offsetHeight || 120) + 40);
-    });
-    observer.observe(composerRef.current);
-    return () => observer.disconnect();
-  }, [activeRunId]);
-
-  const jumpToBottom = () => {
-    const area = resultScrollRef.current;
-    if (area) area.scrollTo({ top: area.scrollHeight, behavior: 'smooth' });
-  };
+  // Free scroll enabled: no auto-scrolling, no forced jumping, complete user control.
 
   const handleSend = async () => {
     if (!promptText.trim() || sending) return;
@@ -223,7 +194,7 @@ export const MainArea: React.FC<MainAreaProps> = ({
 
       {/* Center Content Area */}
       <main
-        className={`flex-1 min-h-0 mx-auto w-full flex flex-col justify-start [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden ${activeRunId ? 'max-w-none overflow-hidden pt-0 pb-0' : 'max-w-4xl px-6 overflow-y-auto pt-8 md:pt-12 pb-12 space-y-6'}`}
+        className={`flex-1 min-h-0 mx-auto w-full flex flex-col justify-start [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden ${activeRunId ? 'max-w-none overflow-y-auto pt-0 pb-0' : 'max-w-4xl px-6 overflow-y-auto pt-8 md:pt-12 pb-12 space-y-6'}`}
       >
         {/* Pill & Headline */}
         {!activeRunId && (
@@ -254,7 +225,6 @@ export const MainArea: React.FC<MainAreaProps> = ({
         {activeRunId ? (
           <div
             ref={resultScrollRef}
-            onScroll={updateJumpButton}
             className="flex-1 min-h-0 overflow-y-auto pt-8 pb-8 [scrollbar-width:thin]"
           >
             <div className="max-w-6xl mx-auto px-6">
@@ -466,18 +436,7 @@ export const MainArea: React.FC<MainAreaProps> = ({
           />
         )}
       </main>
-      {activeRunId && showJumpToBottom && (
-        <button
-          type="button"
-          onClick={jumpToBottom}
-          style={{ bottom: jumpBottom }}
-          className="absolute left-1/2 -translate-x-1/2 z-20 w-10 h-10 rounded-full border border-[#E5E7EB] bg-white text-[#171717] shadow-lg flex items-center justify-center hover:bg-[#F9F9F8] transition-colors"
-          title="Langsung ke bagian paling bawah"
-          aria-label="Langsung ke bagian paling bawah"
-        >
-          <ArrowDown size={18} />
-        </button>
-      )}
+      {/* Free scroll enabled: jump to bottom button removed */}
     </main>
   );
 };

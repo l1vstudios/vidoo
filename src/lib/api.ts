@@ -14,6 +14,20 @@ export interface CharacterRow {
   image_prompt: string;
   image_path: string | null;
 }
+export interface PropertyRow {
+  id: string;
+  name: string;
+  description: string;
+  image_prompt: string;
+  image_path: string | null;
+}
+export interface LocationRow {
+  id: string;
+  name: string;
+  description: string;
+  image_prompt: string;
+  image_path: string | null;
+}
 export interface ShotRow {
   id: string;
   number: number;
@@ -52,8 +66,20 @@ export interface RunRow {
   error_message: string | null;
   visual_bible: string | null;
   characters: CharacterRow[];
+  properties?: PropertyRow[];
+  locations?: LocationRow[];
   episodes: EpisodeRow[];
   actions: ActionRow[];
+  resumeAvailable?: boolean;
+  imageEngine?: string;
+  autoImages?: boolean;
+  imageJobCount?: number;
+  recovery?: {
+    episode_number:number; shot_number:number; stage:string; attempt:number; provider_retries:number;
+    root_cause:string|null; strategy:string|null;
+    history:{code:string;stage:string;strategy:string;detail:string}[];
+    resolvedErrors:string[]; remainingErrors:string[]; checkpointCount:number;
+  } | null;
 }
 export interface ConfigRow {
   baseUrl: string;

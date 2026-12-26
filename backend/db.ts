@@ -38,4 +38,8 @@ export async function migrate() {
     .filter(Boolean)) {
     await db.unsafe(statement);
   }
+  const [retryColumn]=await db`SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = 'vidoo' AND TABLE_NAME = 'recovery_progress' AND COLUMN_NAME = 'provider_retries'`;
+  if(!retryColumn) await db.unsafe('ALTER TABLE recovery_progress ADD COLUMN provider_retries SMALLINT UNSIGNED NOT NULL DEFAULT 0');
+  const [resumeColumn]=await db`SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = 'vidoo' AND TABLE_NAME = 'recovery_progress' AND COLUMN_NAME = 'provider_resume_at'`;
+  if(!resumeColumn) await db.unsafe('ALTER TABLE recovery_progress ADD COLUMN provider_resume_at BIGINT UNSIGNED NULL');
 }
